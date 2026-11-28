@@ -524,12 +524,19 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
         startNewDirIn(menuContextPath);
         reload();
         break;
-      case 'upload':
+      case 'upload-files':
         uploadDest = menuContextPath;
-        openUploadMenu();
+        fileInput?.click();
+        break;
+      case 'upload-folder':
+        uploadDest = menuContextPath;
+        folderInput?.click();
+        break;
+      case 'upload':
+        // This case should not be reached since Upload now has a submenu
         break;
       case 'reload':
-        reload();
+        reload(menuContextPath);
         break;
       case 'open':
         // Open a single directory (double-click equivalent). Only enabled for a

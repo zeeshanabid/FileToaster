@@ -11,6 +11,7 @@
     action: string;
     svg: string;
     enabled: boolean;
+    submenu?: MenuItem[];
   }
 
   interface MenuSeparator {
@@ -45,6 +46,11 @@
     onAction: (action: string) => void;
   } = $props();
 
+  // Submenu state
+  let openSubmenuId: string | null = $state(null);
+  let submenuX = $state(0);
+  let submenuY = $state(0);
+
   // Clamp the menu into the viewport once it is rendered.
   let clampedX = $state(0);
   let clampedY = $state(0);
@@ -66,6 +72,29 @@
     }
     clampedX = nx;
     clampedY = ny;
+  });
+
+  // Clamp the submenu into the viewport once it is rendered.
+  let clampedSubmenuX = $state(0);
+  let clampedSubmenuY = $state(0);
+
+  $effect(() => {
+    if (!openSubmenuId) return;
+    const menu = document.querySelector('.context-menu.submenu');
+    const rect = menu?.getBoundingClientRect();
+    const pad = 8;
+    let nx = submenuX;
+    let ny = submenuY;
+    if (rect) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (nx + rect.width > vw - pad) nx = Math.max(pad, vw - rect.width - pad);
+      if (nx < pad) nx = pad;
+      if (ny + rect.height > vh - pad) ny = Math.max(pad, vh - rect.height - pad);
+      if (ny < pad) ny = pad;
+    }
+    clampedSubmenuX = nx;
+    clampedSubmenuY = ny;
   });
 
   function dismiss(e: MouseEvent) {
@@ -106,6 +135,15 @@
   // the shown item lives in a folder other than the one the window has open.
   const canOpenContainingDir = $derived(kind !== 'empty' && searchActive && selection.length > 0);
 
+  // Reload only for empty context menu
+  const canReload = $derived(kind === 'empty');
+
+  // Upload submenu items
+  const uploadSubmenuItems: MenuItem[] = [
+    { type: 'item', id: 'upload-files', label: 'Upload files…', action: 'upload-files', svg: '', enabled: true },
+    { type: 'item', id: 'upload-folder', label: 'Upload directory…', action: 'upload-folder', svg: '', enabled: true }
+  ];
+
   // Icon markup (24x24 viewBox, stroke currentColor) reused from the toolbar so
   // the menu looks consistent with the rest of the UI. Declared before `items`
   // because the derived block references them.
@@ -136,15 +174,17 @@
   const OPEN =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H7l-2-2H3a2 2 0 0 0-2 2z" /><path d="M17 4v4h4" /></svg>';
   const OPEN_NEW_WINDOW =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H7l-2-2H3a2 2 0 0 0-2 2z" /><path d="M17 4v4h4" /><path d="M21 3v5h-5" /><path d="M14 14l7-7" /></svg>';
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0-2-2V9a2 2 0 0 0-2-2H7l-2-2H3a2 2 0 0 0-2 2z" /><path d="M17 4v4h4" /><path d="M21 3v5h-5" /><path d="M14 14l7-7" /></svg>';
   const UP =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>';
   const SELECT_ALL =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 3h18v18H3z" /><path d="M7 7l3 3 7-7" /></svg>';
   const TRUNCATE =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M21 12H3" /><path d="M18 6v12" /><path d="M6 6v12" /></svg>';
+  const SUBMENU_ARROW =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>';
 
-  const items = $derived<Array<MenuItem | MenuSeparator>>([
+  const allItems = $derived<Array<MenuItem | MenuSeparator>>([
     { type: 'item', id: 'open-containing-directory', label: 'Open containing directory', action: 'open-containing-directory', svg: OPEN, enabled: canOpenContainingDir },
     { type: 'sep' },
     { type: 'item', id: 'open', label: 'Open', action: 'open', svg: OPEN, enabled: canOpen },
@@ -180,17 +220,91 @@
       svg: NEW_FOLDER,
       enabled: canNewFolder
     },
-    { type: 'item', id: 'upload', label: 'Upload', action: 'upload', svg: UPLOAD, enabled: canUpload },
+    { type: 'item', id: 'upload', label: 'Upload', action: 'upload', svg: UPLOAD, enabled: canUpload, submenu: uploadSubmenuItems },
     { type: 'item', id: 'up', label: 'Up one directory', action: 'up', svg: UP, enabled: canGoUpHere },
     { type: 'sep' },
-    { type: 'item', id: 'reload', label: 'Reload', action: 'reload', svg: RELOAD, enabled: true }
+    { type: 'item', id: 'reload', label: 'Reload', action: 'reload', svg: RELOAD, enabled: canReload }
   ]);
+
+  const items = $derived.by<Array<MenuItem | MenuSeparator>>(() => {
+    const enabledItems = allItems.filter((item): item is MenuItem => {
+      if (item.type === 'sep') return false;
+      return item.enabled;
+    });
+
+    const withSeps: Array<MenuItem | MenuSeparator> = [];
+    for (const item of enabledItems) {
+      const prev = withSeps[withSeps.length - 1];
+      if (prev && prev.type === 'sep') {
+      } else if (withSeps.length > 0) {
+        withSeps.push({ type: 'sep' });
+      }
+      withSeps.push(item);
+    }
+    return withSeps;
+  });
 
   function run(action: string) {
     const item = items.find((i): i is MenuItem => i.type !== 'sep' && i.id === action);
-    if (!item || !item.enabled) return;
+    if (!item) return;
     onClose();
     onAction(action);
+  }
+
+  function openSubmenu(item: MenuItem, element: HTMLElement) {
+    if (item.submenu && item.submenu.length > 0) {
+      openSubmenuId = item.id;
+      // Position submenu to the right of the parent item
+      const rect = element.getBoundingClientRect();
+      let nx = rect.right;
+      let ny = rect.top;
+      // Clamp to viewport
+      const pad = 8;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      // We'll estimate the submenu width/height, or clamp after render
+      // For now just clamp Y
+      if (ny < pad) ny = pad;
+      submenuX = nx;
+      submenuY = ny;
+    }
+  }
+
+  function closeSubmenu() {
+    openSubmenuId = null;
+  }
+
+  function runSubmenuAction(action: string) {
+    closeSubmenu();
+    onClose();
+    onAction(action);
+  }
+
+  // Close submenu when main menu closes
+  $effect(() => {
+    if (!open) {
+      closeSubmenu();
+    }
+  });
+
+  // Handle mouse leave from main menu to close submenu
+  function onMenuMouseLeave(e: MouseEvent) {
+    // Don't close submenu if moving to it
+    const submenu = document.querySelector('.context-menu.submenu');
+    if (submenu && e.relatedTarget && submenu.contains(e.relatedTarget as Node)) {
+      return;
+    }
+    closeSubmenu();
+  }
+
+  // Handle mouse leave from submenu
+  function onSubmenuMouseLeave(e: MouseEvent) {
+    // Don't close if moving back to main menu
+    const mainMenu = document.querySelector('.context-menu:not(.submenu)');
+    if (mainMenu && e.relatedTarget && mainMenu.contains(e.relatedTarget as Node)) {
+      return;
+    }
+    closeSubmenu();
   }
 </script>
 
@@ -201,6 +315,8 @@
     aria-label="Context menu"
     data-testid="context-menu"
     style="left:{clampedX}px; top:{clampedY}px"
+    onmouseleave={onMenuMouseLeave}
+    tabindex="0"
   >
     {#each items as item}
       {#if item.type === 'sep'}
@@ -214,16 +330,50 @@
           type="button"
           role="menuitem"
           aria-disabled={!it.enabled}
+          aria-haspopup={it.submenu && it.submenu.length > 0 ? 'true' : 'false'}
           data-action={it.id}
           data-testid={"context-menu-" + it.id}
+          onmouseenter={(e) => it.submenu && it.submenu.length > 0 && openSubmenu(it, e.currentTarget as HTMLElement)}
           onclick={() => run(it.action)}
         >
           <span class="icon" aria-hidden="true">{@html it.svg}</span>
           <span class="label">{it.label}</span>
+          {#if it.submenu && it.submenu.length > 0}
+            <span class="submenu-arrow" aria-hidden="true">{@html SUBMENU_ARROW}</span>
+          {/if}
         </button>
       {/if}
     {/each}
   </div>
+
+  {#if openSubmenuId}
+    {#each items as item}
+      {@const it = item as MenuItem}
+      {#if it.id === openSubmenuId && it.submenu && it.submenu.length > 0}
+        <div
+          class="context-menu submenu"
+          role="menu"
+          aria-label={it.label}
+          style="left:{clampedSubmenuX}px; top:{clampedSubmenuY}px"
+          onmouseleave={onSubmenuMouseLeave}
+          tabindex="0"
+        >
+          {#each it.submenu as subItem}
+            <button
+              class="item"
+              type="button"
+              role="menuitem"
+              data-action={subItem.id}
+              data-testid={"context-menu-" + subItem.id}
+              onclick={() => runSubmenuAction(subItem.action)}
+            >
+              <span class="label">{subItem.label}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  {/if}
 {/if}
 
 <style>
@@ -264,5 +414,14 @@
     height: 1px;
     background: var(--border);
     margin: 4px 0;
+  }
+  .submenu-arrow {
+    margin-left: auto;
+    color: var(--text);
+    opacity: 0.7;
+  }
+  .submenu {
+    z-index: 51;
+    min-width: 160px;
   }
 </style>

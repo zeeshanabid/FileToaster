@@ -2120,8 +2120,21 @@ describe('Window context menu', () => {
   function menuClosed(): HTMLElement | null {
     return screen.queryByTestId('context-menu');
   }
-  function menuItem(action: string): HTMLElement {
-    return menu().querySelector(`[data-action="${action}"]`) as HTMLElement;
+  function menuItem(action: string): HTMLElement | null {
+    return menu().querySelector(`[data-action="${action}"]`);
+  }
+  function submenuItem(action: string): HTMLElement | null {
+    return document.querySelector(`.context-menu.submenu [data-action="${action}"]`);
+  }
+  function submenuItemRequired(action: string): HTMLElement {
+    const item = submenuItem(action);
+    if (!item) throw new Error(`submenu item ${action} not found`);
+    return item;
+  }
+  function menuItemRequired(action: string): HTMLElement {
+    const item = menuItem(action);
+    if (!item) throw new Error(`menu item ${action} not found`);
+    return item;
   }
   function rows(): HTMLElement[] {
     return [...screen.getByRole('table').querySelectorAll('tbody tr.row')] as HTMLElement[];
@@ -2179,14 +2192,13 @@ describe('Window context menu', () => {
       'compress',
       'info',
       'newfolder',
-      'upload',
-      'reload'
+      'upload'
     ]) {
       expect(menuItem(action)).not.toBeDisabled();
     }
-    // Disabled for a single directory.
-    for (const action of ['download', 'decompress', 'paste']) {
-      expect(menuItem(action)).toBeDisabled();
+    // Hidden for a single directory (not applicable).
+    for (const action of ['download', 'decompress', 'paste', 'reload']) {
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
@@ -2194,18 +2206,18 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickRow('notes.txt');
     expect(menu()).toBeInTheDocument();
-    for (const action of ['cut', 'copy', 'delete', 'rename', 'compress', 'download', 'info', 'reload']) {
+    for (const action of ['cut', 'copy', 'delete', 'rename', 'compress', 'download', 'info']) {
       expect(menuItem(action)).not.toBeDisabled();
     }
-    for (const action of ['decompress', 'paste', 'newfolder', 'upload']) {
-      expect(menuItem(action)).toBeDisabled();
+    for (const action of ['decompress', 'paste', 'newfolder', 'upload', 'reload']) {
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
   it('enables Extract only for a single archive file', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    expect(menuItem('decompress')).toBeDisabled();
+    expect(menuItem('decompress')).not.toBeInTheDocument();
     await rightClickRow('myfiles.zip');
     expect(menuItem('decompress')).not.toBeDisabled();
   });
@@ -2217,11 +2229,11 @@ describe('Window context menu', () => {
     // Right-click a row that is part of the selection: the multi-selection is kept.
     await rightClickRow('notes.txt');
     expect(menu()).toBeInTheDocument();
-    for (const action of ['cut', 'copy', 'delete', 'compress', 'info', 'reload']) {
+    for (const action of ['cut', 'copy', 'delete', 'compress', 'info']) {
       expect(menuItem(action)).not.toBeDisabled();
     }
-    for (const action of ['rename', 'download', 'decompress', 'paste', 'newfolder', 'upload']) {
-      expect(menuItem(action)).toBeDisabled();
+    for (const action of ['rename', 'download', 'decompress', 'paste', 'newfolder', 'upload', 'reload']) {
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
@@ -2243,7 +2255,7 @@ describe('Window context menu', () => {
       'info',
       'paste'
     ]) {
-      expect(menuItem(action)).toBeDisabled();
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
@@ -2261,7 +2273,7 @@ describe('Window context menu', () => {
     expect(menu()).toBeInTheDocument();
     expect(menuItem('rename')).not.toBeDisabled();
     expect(menuItem('compress')).not.toBeDisabled();
-    fireEvent.click(menuItem('rename'));
+    fireEvent.click(menuItemRequired('rename'));
     await tick();
     // Rename opens an in-place input pre-filled with the folder name.
     const input = await waitFor(() => screen.getByPlaceholderText('Rename') as HTMLInputElement);
@@ -2272,7 +2284,7 @@ describe('Window context menu', () => {
   it('copies the right-clicked selection via the menu', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('copy'));
+    fireEvent.click(menuItemRequired('copy'));
     await tick();
     expect(setClipboard).toHaveBeenCalledWith(['/root/notes.txt']);
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
@@ -2281,7 +2293,7 @@ describe('Window context menu', () => {
   it('cuts the right-clicked selection via the menu', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('cut'));
+    fireEvent.click(menuItemRequired('cut'));
     await tick();
     expect(setCut).toHaveBeenCalledTimes(1);
     expect(get(cutMode)).toBe(true);
@@ -2291,7 +2303,7 @@ describe('Window context menu', () => {
   it('compresses via the menu', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('compress'));
+    fireEvent.click(menuItemRequired('compress'));
     await waitFor(() => expect(screen.getByTestId('compress-dialog')).toBeInTheDocument());
     fireEvent.click(within(screen.getByTestId('compress-dialog')).getByRole('button', { name: 'Compress' }));
     await tick();
@@ -2299,6 +2311,45 @@ describe('Window context menu', () => {
       expect(submitCompressTask).toHaveBeenCalledWith(['/root/notes.txt'], 'zip', 6)
     );
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
+  });
+
+  it('uploads via the context menu on a folder', async () => {
+    await openAndRender();
+    await rightClickRow('documents');
+    const uploadSpy = vi.spyOn(uploadManager, 'startUpload').mockResolvedValue('sess-upload');
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, 'click');
+    fireEvent.mouseEnter(menuItemRequired('upload'));
+    await tick();
+    fireEvent.click(submenuItemRequired('upload-files'));
+    await tick();
+    expect(clickSpy).toHaveBeenCalled();
+    clickSpy.mockRestore();
+    uploadSpy.mockRestore();
+  });
+
+  it('uploads a directory via the context menu on a folder', async () => {
+    await openAndRender();
+    await rightClickRow('documents');
+    const uploadSpy = vi.spyOn(uploadManager, 'startUpload').mockResolvedValue('sess-upload');
+    const folderInput = document.querySelector('input[type="file"][webkitdirectory]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(folderInput, 'click');
+    fireEvent.mouseEnter(menuItemRequired('upload'));
+    await tick();
+    fireEvent.click(submenuItemRequired('upload-folder'));
+    await tick();
+    expect(clickSpy).toHaveBeenCalled();
+    clickSpy.mockRestore();
+    uploadSpy.mockRestore();
+  });
+
+  it('reloads via the context menu', async () => {
+    await openAndRender();
+    await rightClickEmpty();
+    const reloadSpy = vi.spyOn(fileTree, 'refresh').mockResolvedValue({ path: '/root', entries: [] });
+    fireEvent.click(menuItemRequired('reload'));
+    await waitFor(() => expect(reloadSpy).toHaveBeenCalledWith('/root'));
+    reloadSpy.mockRestore();
   });
 
   it('closes the menu on Escape', async () => {
@@ -2328,7 +2379,7 @@ describe('Window context menu', () => {
   it('pastes as move (not copy) from the context menu when the clipboard is cut', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('cut'));
+    fireEvent.click(menuItemRequired('cut'));
     await tick();
     expect(get(cutMode)).toBe(true);
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
@@ -2336,7 +2387,7 @@ describe('Window context menu', () => {
     // Right-click empty space and choose Paste: should open the move confirm,
     // not submit a copy task.
     await rightClickEmpty();
-    fireEvent.click(menuItem('paste'));
+    fireEvent.click(menuItemRequired('paste'));
     await waitFor(() => expect(screen.getByTestId('move-dialog')).toBeInTheDocument());
     expect(submitCopyTask).not.toHaveBeenCalled();
   });
@@ -2345,7 +2396,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('rename')).not.toBeDisabled();
-    fireEvent.click(menuItem('rename'));
+    fireEvent.click(menuItemRequired('rename'));
     await tick();
     const input = await waitFor(() =>
       screen.getByPlaceholderText('Rename') as HTMLInputElement
@@ -2362,7 +2413,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('compress')).not.toBeDisabled();
-    fireEvent.click(menuItem('compress'));
+    fireEvent.click(menuItemRequired('compress'));
     await waitFor(() => expect(screen.getByTestId('compress-dialog')).toBeInTheDocument());
     fireEvent.click(within(screen.getByTestId('compress-dialog')).getByRole('button', { name: 'Compress' }));
     await tick();
@@ -2375,7 +2426,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('open')).not.toBeDisabled();
-    fireEvent.click(menuItem('open'));
+    fireEvent.click(menuItemRequired('open'));
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     await waitFor(() => expect(within(screen.getByRole('table')).getByText('work')).toBeInTheDocument());
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
@@ -2384,11 +2435,11 @@ describe('Window context menu', () => {
   it('disables “Open” for a file and for a multi-selection', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    expect(menuItem('open')).toBeDisabled();
+    expect(menuItem('open')).not.toBeInTheDocument();
     clickRow('notes.txt');
     clickRow('documents', 'ctrl');
     await rightClickRow('notes.txt');
-    expect(menuItem('open')).toBeDisabled();
+    expect(menuItem('open')).not.toBeInTheDocument();
   });
 
   it('opens “Up one directory” on empty space below the root and navigates up', async () => {
@@ -2397,23 +2448,23 @@ describe('Window context menu', () => {
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     await rightClickEmpty();
     expect(menuItem('up')).not.toBeDisabled();
-    fireEvent.click(menuItem('up'));
+    fireEvent.click(menuItemRequired('up'));
     await waitFor(() => expect(currentStorePath()).toBe(ROOT));
   });
 
   it('disables "Up one directory" at the root and in non-empty menus', async () => {
     await openAndRender();
     await rightClickEmpty();
-    expect(menuItem('up')).toBeDisabled();
+    expect(menuItem('up')).not.toBeInTheDocument();
     await rightClickRow('notes.txt');
-    expect(menuItem('up')).toBeDisabled();
+    expect(menuItem('up')).not.toBeInTheDocument();
   });
 
   it('opens "Open in new window" for a single directory via tree context menu', async () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('open-new-window')).not.toBeDisabled();
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     // A new window should be opened with the documents path
     const list = get(windows);
@@ -2428,7 +2479,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickRow('documents');
     expect(menuItem('open-new-window')).not.toBeDisabled();
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     // A new window should be opened with the documents path
     const list = get(windows);
@@ -2442,17 +2493,17 @@ describe('Window context menu', () => {
   it('disables "Open in new window" for a file and for a multi-selection', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    expect(menuItem('open-new-window')).toBeDisabled();
+    expect(menuItem('open-new-window')).not.toBeInTheDocument();
     clickRow('notes.txt');
     clickRow('documents', 'ctrl');
     await rightClickRow('notes.txt');
-    expect(menuItem('open-new-window')).toBeDisabled();
+    expect(menuItem('open-new-window')).not.toBeInTheDocument();
   });
 
   it('opens "Open in new window" with correct rootPath so tree shows full path from root', async () => {
     await openAndRender();
     await rightClickTree('/root/documents');
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     
     // A new window should be opened with the documents path and original rootPath
@@ -2471,7 +2522,7 @@ describe('Window context menu', () => {
     await clickNode('/root/documents');
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     await rightClickTree('/root/documents/work');
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     
     // A new window should be opened with the work path and original rootPath
@@ -2506,7 +2557,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickEmpty();
     expect(menuItem('selectall')).not.toBeDisabled();
-    fireEvent.click(menuItem('selectall'));
+    fireEvent.click(menuItemRequired('selectall'));
     await tick();
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
     const selectedRows = screen.getByRole('table').querySelectorAll('tbody tr.row.selected');
@@ -2520,7 +2571,7 @@ describe('Window context menu', () => {
     await clickNode('/root/documents');
     await rightClickTree('/root/photos');
     expect(menuItem('rename')).not.toBeDisabled();
-    fireEvent.click(menuItem('rename'));
+    fireEvent.click(menuItemRequired('rename'));
     await tick();
     // The rename input opens inplace in the tree node, not in the listing.
     const input = await waitFor(() => screen.getByPlaceholderText('Rename') as HTMLInputElement);
