@@ -18,9 +18,10 @@ import type { Mock, MockInstance } from 'vitest';
 import Window from './Window.svelte';
 import Taskbar from './Taskbar.svelte';
 import { openWindow, updateWindow, windows } from '$lib/store/windows';
+import { beginSearch, appendSearchResult, completeSearch, searchSessions } from '$lib/store/search';
 import { tree as fileTree } from '$lib/fs/tree';
 import { uploadManager } from '$lib/fs/upload';
-import { fetchListing, mkdirDirectory, fetchInfo, submitMove, renameFile, createUpload, uploadChunk, chunkCountForFile, downloadFile } from '$lib/fs/api';
+import { fetchListing, mkdirDirectory, fetchInfo, submitMove, renameFile, createUpload, uploadChunk, chunkCountForFile, downloadFile, submitSearch, cancelTask } from '$lib/fs/api';
 import {
   clipboard,
   cutMode,
@@ -50,7 +51,9 @@ import {
     cancelUpload: vi.fn(),
     resumeUpload: vi.fn(),
     chunkCountForFile: vi.fn(() => 1),
-    DEFAULT_CHUNK_SIZE: 4 << 20
+    DEFAULT_CHUNK_SIZE: 4 << 20,
+    submitSearch: vi.fn(),
+    cancelTask: vi.fn()
   }));
 
   // The tasks store is mocked so copy/paste/delete/compress can be tested without a backend. The
@@ -2117,8 +2120,21 @@ describe('Window context menu', () => {
   function menuClosed(): HTMLElement | null {
     return screen.queryByTestId('context-menu');
   }
-  function menuItem(action: string): HTMLElement {
-    return menu().querySelector(`[data-action="${action}"]`) as HTMLElement;
+  function menuItem(action: string): HTMLElement | null {
+    return menu().querySelector(`[data-action="${action}"]`);
+  }
+  function submenuItem(action: string): HTMLElement | null {
+    return document.querySelector(`.context-menu.submenu [data-action="${action}"]`);
+  }
+  function submenuItemRequired(action: string): HTMLElement {
+    const item = submenuItem(action);
+    if (!item) throw new Error(`submenu item ${action} not found`);
+    return item;
+  }
+  function menuItemRequired(action: string): HTMLElement {
+    const item = menuItem(action);
+    if (!item) throw new Error(`menu item ${action} not found`);
+    return item;
   }
   function rows(): HTMLElement[] {
     return [...screen.getByRole('table').querySelectorAll('tbody tr.row')] as HTMLElement[];
@@ -2176,14 +2192,13 @@ describe('Window context menu', () => {
       'compress',
       'info',
       'newfolder',
-      'upload',
-      'reload'
+      'upload'
     ]) {
       expect(menuItem(action)).not.toBeDisabled();
     }
-    // Disabled for a single directory.
-    for (const action of ['download', 'decompress', 'paste']) {
-      expect(menuItem(action)).toBeDisabled();
+    // Hidden for a single directory (not applicable).
+    for (const action of ['download', 'decompress', 'paste', 'reload']) {
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
@@ -2191,18 +2206,18 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickRow('notes.txt');
     expect(menu()).toBeInTheDocument();
-    for (const action of ['cut', 'copy', 'delete', 'rename', 'compress', 'download', 'info', 'reload']) {
+    for (const action of ['cut', 'copy', 'delete', 'rename', 'compress', 'download', 'info']) {
       expect(menuItem(action)).not.toBeDisabled();
     }
-    for (const action of ['decompress', 'paste', 'newfolder', 'upload']) {
-      expect(menuItem(action)).toBeDisabled();
+    for (const action of ['decompress', 'paste', 'newfolder', 'upload', 'reload']) {
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
   it('enables Extract only for a single archive file', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    expect(menuItem('decompress')).toBeDisabled();
+    expect(menuItem('decompress')).not.toBeInTheDocument();
     await rightClickRow('myfiles.zip');
     expect(menuItem('decompress')).not.toBeDisabled();
   });
@@ -2214,11 +2229,11 @@ describe('Window context menu', () => {
     // Right-click a row that is part of the selection: the multi-selection is kept.
     await rightClickRow('notes.txt');
     expect(menu()).toBeInTheDocument();
-    for (const action of ['cut', 'copy', 'delete', 'compress', 'info', 'reload']) {
+    for (const action of ['cut', 'copy', 'delete', 'compress', 'info']) {
       expect(menuItem(action)).not.toBeDisabled();
     }
-    for (const action of ['rename', 'download', 'decompress', 'paste', 'newfolder', 'upload']) {
-      expect(menuItem(action)).toBeDisabled();
+    for (const action of ['rename', 'download', 'decompress', 'paste', 'newfolder', 'upload', 'reload']) {
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
@@ -2240,7 +2255,7 @@ describe('Window context menu', () => {
       'info',
       'paste'
     ]) {
-      expect(menuItem(action)).toBeDisabled();
+      expect(menuItem(action)).not.toBeInTheDocument();
     }
   });
 
@@ -2258,7 +2273,7 @@ describe('Window context menu', () => {
     expect(menu()).toBeInTheDocument();
     expect(menuItem('rename')).not.toBeDisabled();
     expect(menuItem('compress')).not.toBeDisabled();
-    fireEvent.click(menuItem('rename'));
+    fireEvent.click(menuItemRequired('rename'));
     await tick();
     // Rename opens an in-place input pre-filled with the folder name.
     const input = await waitFor(() => screen.getByPlaceholderText('Rename') as HTMLInputElement);
@@ -2269,7 +2284,7 @@ describe('Window context menu', () => {
   it('copies the right-clicked selection via the menu', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('copy'));
+    fireEvent.click(menuItemRequired('copy'));
     await tick();
     expect(setClipboard).toHaveBeenCalledWith(['/root/notes.txt']);
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
@@ -2278,7 +2293,7 @@ describe('Window context menu', () => {
   it('cuts the right-clicked selection via the menu', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('cut'));
+    fireEvent.click(menuItemRequired('cut'));
     await tick();
     expect(setCut).toHaveBeenCalledTimes(1);
     expect(get(cutMode)).toBe(true);
@@ -2288,7 +2303,7 @@ describe('Window context menu', () => {
   it('compresses via the menu', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('compress'));
+    fireEvent.click(menuItemRequired('compress'));
     await waitFor(() => expect(screen.getByTestId('compress-dialog')).toBeInTheDocument());
     fireEvent.click(within(screen.getByTestId('compress-dialog')).getByRole('button', { name: 'Compress' }));
     await tick();
@@ -2296,6 +2311,45 @@ describe('Window context menu', () => {
       expect(submitCompressTask).toHaveBeenCalledWith(['/root/notes.txt'], 'zip', 6)
     );
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
+  });
+
+  it('uploads via the context menu on a folder', async () => {
+    await openAndRender();
+    await rightClickRow('documents');
+    const uploadSpy = vi.spyOn(uploadManager, 'startUpload').mockResolvedValue('sess-upload');
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, 'click');
+    fireEvent.mouseEnter(menuItemRequired('upload'));
+    await tick();
+    fireEvent.click(submenuItemRequired('upload-files'));
+    await tick();
+    expect(clickSpy).toHaveBeenCalled();
+    clickSpy.mockRestore();
+    uploadSpy.mockRestore();
+  });
+
+  it('uploads a directory via the context menu on a folder', async () => {
+    await openAndRender();
+    await rightClickRow('documents');
+    const uploadSpy = vi.spyOn(uploadManager, 'startUpload').mockResolvedValue('sess-upload');
+    const folderInput = document.querySelector('input[type="file"][webkitdirectory]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(folderInput, 'click');
+    fireEvent.mouseEnter(menuItemRequired('upload'));
+    await tick();
+    fireEvent.click(submenuItemRequired('upload-folder'));
+    await tick();
+    expect(clickSpy).toHaveBeenCalled();
+    clickSpy.mockRestore();
+    uploadSpy.mockRestore();
+  });
+
+  it('reloads via the context menu', async () => {
+    await openAndRender();
+    await rightClickEmpty();
+    const reloadSpy = vi.spyOn(fileTree, 'refresh').mockResolvedValue({ path: '/root', entries: [] });
+    fireEvent.click(menuItemRequired('reload'));
+    await waitFor(() => expect(reloadSpy).toHaveBeenCalledWith('/root'));
+    reloadSpy.mockRestore();
   });
 
   it('closes the menu on Escape', async () => {
@@ -2325,7 +2379,7 @@ describe('Window context menu', () => {
   it('pastes as move (not copy) from the context menu when the clipboard is cut', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    fireEvent.click(menuItem('cut'));
+    fireEvent.click(menuItemRequired('cut'));
     await tick();
     expect(get(cutMode)).toBe(true);
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
@@ -2333,7 +2387,7 @@ describe('Window context menu', () => {
     // Right-click empty space and choose Paste: should open the move confirm,
     // not submit a copy task.
     await rightClickEmpty();
-    fireEvent.click(menuItem('paste'));
+    fireEvent.click(menuItemRequired('paste'));
     await waitFor(() => expect(screen.getByTestId('move-dialog')).toBeInTheDocument());
     expect(submitCopyTask).not.toHaveBeenCalled();
   });
@@ -2342,7 +2396,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('rename')).not.toBeDisabled();
-    fireEvent.click(menuItem('rename'));
+    fireEvent.click(menuItemRequired('rename'));
     await tick();
     const input = await waitFor(() =>
       screen.getByPlaceholderText('Rename') as HTMLInputElement
@@ -2359,7 +2413,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('compress')).not.toBeDisabled();
-    fireEvent.click(menuItem('compress'));
+    fireEvent.click(menuItemRequired('compress'));
     await waitFor(() => expect(screen.getByTestId('compress-dialog')).toBeInTheDocument());
     fireEvent.click(within(screen.getByTestId('compress-dialog')).getByRole('button', { name: 'Compress' }));
     await tick();
@@ -2372,7 +2426,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('open')).not.toBeDisabled();
-    fireEvent.click(menuItem('open'));
+    fireEvent.click(menuItemRequired('open'));
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     await waitFor(() => expect(within(screen.getByRole('table')).getByText('work')).toBeInTheDocument());
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
@@ -2381,11 +2435,11 @@ describe('Window context menu', () => {
   it('disables “Open” for a file and for a multi-selection', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    expect(menuItem('open')).toBeDisabled();
+    expect(menuItem('open')).not.toBeInTheDocument();
     clickRow('notes.txt');
     clickRow('documents', 'ctrl');
     await rightClickRow('notes.txt');
-    expect(menuItem('open')).toBeDisabled();
+    expect(menuItem('open')).not.toBeInTheDocument();
   });
 
   it('opens “Up one directory” on empty space below the root and navigates up', async () => {
@@ -2394,23 +2448,23 @@ describe('Window context menu', () => {
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     await rightClickEmpty();
     expect(menuItem('up')).not.toBeDisabled();
-    fireEvent.click(menuItem('up'));
+    fireEvent.click(menuItemRequired('up'));
     await waitFor(() => expect(currentStorePath()).toBe(ROOT));
   });
 
   it('disables "Up one directory" at the root and in non-empty menus', async () => {
     await openAndRender();
     await rightClickEmpty();
-    expect(menuItem('up')).toBeDisabled();
+    expect(menuItem('up')).not.toBeInTheDocument();
     await rightClickRow('notes.txt');
-    expect(menuItem('up')).toBeDisabled();
+    expect(menuItem('up')).not.toBeInTheDocument();
   });
 
   it('opens "Open in new window" for a single directory via tree context menu', async () => {
     await openAndRender();
     await rightClickTree('/root/documents');
     expect(menuItem('open-new-window')).not.toBeDisabled();
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     // A new window should be opened with the documents path
     const list = get(windows);
@@ -2425,7 +2479,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickRow('documents');
     expect(menuItem('open-new-window')).not.toBeDisabled();
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     // A new window should be opened with the documents path
     const list = get(windows);
@@ -2439,17 +2493,17 @@ describe('Window context menu', () => {
   it('disables "Open in new window" for a file and for a multi-selection', async () => {
     await openAndRender();
     await rightClickRow('notes.txt');
-    expect(menuItem('open-new-window')).toBeDisabled();
+    expect(menuItem('open-new-window')).not.toBeInTheDocument();
     clickRow('notes.txt');
     clickRow('documents', 'ctrl');
     await rightClickRow('notes.txt');
-    expect(menuItem('open-new-window')).toBeDisabled();
+    expect(menuItem('open-new-window')).not.toBeInTheDocument();
   });
 
   it('opens "Open in new window" with correct rootPath so tree shows full path from root', async () => {
     await openAndRender();
     await rightClickTree('/root/documents');
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     
     // A new window should be opened with the documents path and original rootPath
@@ -2468,7 +2522,7 @@ describe('Window context menu', () => {
     await clickNode('/root/documents');
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     await rightClickTree('/root/documents/work');
-    fireEvent.click(menuItem('open-new-window'));
+    fireEvent.click(menuItemRequired('open-new-window'));
     await waitFor(() => expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument());
     
     // A new window should be opened with the work path and original rootPath
@@ -2503,7 +2557,7 @@ describe('Window context menu', () => {
     await openAndRender();
     await rightClickEmpty();
     expect(menuItem('selectall')).not.toBeDisabled();
-    fireEvent.click(menuItem('selectall'));
+    fireEvent.click(menuItemRequired('selectall'));
     await tick();
     expect(screen.queryByTestId('context-menu')).not.toBeInTheDocument();
     const selectedRows = screen.getByRole('table').querySelectorAll('tbody tr.row.selected');
@@ -2517,7 +2571,7 @@ describe('Window context menu', () => {
     await clickNode('/root/documents');
     await rightClickTree('/root/photos');
     expect(menuItem('rename')).not.toBeDisabled();
-    fireEvent.click(menuItem('rename'));
+    fireEvent.click(menuItemRequired('rename'));
     await tick();
     // The rename input opens inplace in the tree node, not in the listing.
     const input = await waitFor(() => screen.getByPlaceholderText('Rename') as HTMLInputElement);
@@ -3443,5 +3497,167 @@ describe('Window keyboard — ctrl+alt letters via the physical key code', () =>
     await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
     fireEvent.keyDown(document.body, { key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true, altKey: true });
     await waitFor(() => expect(currentStorePath()).toBe(ROOT));
+  });
+});
+
+describe('Window search', () => {
+  const submitSearchMock = submitSearch as unknown as Mock;
+  const cancelTaskMock = cancelTask as unknown as Mock;
+
+  function searchInput(): HTMLInputElement {
+    return screen.getByTestId('search-input') as HTMLInputElement;
+  }
+
+  function resultItem(name: string, path?: string, type: 'file' | 'dir' = 'file') {
+    return {
+      path: path ?? `/root/${name}`,
+      name,
+      type,
+      size: 12,
+      created: '2024-01-01T00:00:00Z',
+      modified: '2024-01-01T00:00:00Z'
+    };
+  }
+
+  async function startSearch(query: string, taskID = 'search-1'): Promise<void> {
+    submitSearchMock.mockResolvedValue({ taskID });
+    fireEvent.click(screen.getByLabelText('Search'));
+    await tick();
+    const input = searchInput();
+    fireEvent.input(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(submitSearchMock).toHaveBeenCalled());
+    await tick();
+  }
+
+  beforeEach(() => {
+    searchSessions.set({});
+    submitSearchMock.mockReset();
+    cancelTaskMock.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('toggles the search bar with the toolbar button', async () => {
+    await openAndRender();
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Search'));
+    await tick();
+    expect(searchInput()).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('close-search'));
+    await tick();
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+  });
+
+  it('submits a search for the opened folder with the typed query', async () => {
+    await openAndRender();
+    await startSearch('report');
+    expect(submitSearchMock).toHaveBeenCalledTimes(1);
+    expect(submitSearchMock.mock.calls[0][0]).toMatchObject({ rootPath: ROOT, query: 'report' });
+  });
+
+  it('only searches on Enter or search button press, not on each keystroke', async () => {
+    await openAndRender();
+    submitSearchMock.mockResolvedValue({ taskID: 'search-debounce' });
+    fireEvent.click(screen.getByLabelText('Search'));
+    await tick();
+    const input = searchInput();
+    fireEvent.input(input, { target: { value: 'a' } });
+    fireEvent.input(input, { target: { value: 'ab' } });
+    fireEvent.input(input, { target: { value: 'abc' } });
+    // Nothing fires until Enter is pressed or search button clicked
+    expect(submitSearchMock).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 350));
+    expect(submitSearchMock).not.toHaveBeenCalled();
+    // Press Enter to trigger search
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(submitSearchMock).toHaveBeenCalledTimes(1));
+    expect(submitSearchMock.mock.calls[0][0]).toMatchObject({ query: 'abc' });
+  });
+
+  it('renders streamed results in the listing table', async () => {
+    await openAndRender();
+    await startSearch('report');
+    appendSearchResult('search-1', resultItem('report.txt', '/root/documents/work/report.txt'));
+    completeSearch('search-1', 'finished', undefined, { scanned: 5, matches: 1 });
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('report.txt')).toBeInTheDocument());
+    // The folder listing was replaced by the search results.
+    expect(within(screen.getByRole('table')).queryByText('documents')).not.toBeInTheDocument();
+  });
+
+  it('shows a no-results message when a search completes empty', async () => {
+    await openAndRender();
+    await startSearch('nothing');
+    completeSearch('search-1', 'finished', undefined, { scanned: 4, matches: 0 });
+    await waitFor(() => expect(screen.getByTestId('search-empty')).toBeInTheDocument());
+  });
+
+  it('selects a search result row on click', async () => {
+    await openAndRender();
+    await startSearch('report');
+    appendSearchResult('search-1', resultItem('report.txt', '/root/documents/work/report.txt'));
+    completeSearch('search-1', 'finished');
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('report.txt')).toBeInTheDocument());
+    const row = screen.getByText('report.txt').closest('tr') as HTMLElement;
+    fireEvent.click(row);
+    await tick();
+    expect(row.classList.contains('selected')).toBe(true);
+  });
+
+  it('closes the search on Escape and cancels the task', async () => {
+    await openAndRender();
+    await startSearch('report');
+    fireEvent.keyDown(searchInput(), { key: 'Escape' });
+    await tick();
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+    expect(cancelTaskMock).toHaveBeenCalledWith('search-1');
+  });
+
+  it('does not cancel a search that already finished when closing it', async () => {
+    await openAndRender();
+    await startSearch('report');
+    // The search completes (e.g. a very fast folder) before the user closes it.
+    completeSearch('search-1', 'finished', undefined, { scanned: 5, matches: 0 });
+    await tick();
+    fireEvent.click(screen.getByTestId('close-search'));
+    await tick();
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+    // Nothing is left to cancel, so no pointless (previously 404) request is sent.
+    expect(cancelTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('cancels the search when navigating to a folder', async () => {
+    await openAndRender();
+    await startSearch('report');
+    await clickNode('/root/documents');
+    await waitFor(() => expect(currentStorePath()).toBe('/root/documents'));
+    // Search mode ended and the task was cancelled.
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+    expect(cancelTaskMock).toHaveBeenCalledWith('search-1');
+  });
+
+  it('opens the advanced search dialog from the search bar', async () => {
+    await openAndRender();
+    fireEvent.click(screen.getByLabelText('Search'));
+    await tick();
+    fireEvent.click(screen.getByTestId('advanced-search'));
+    await tick();
+    expect(screen.getByTestId('advanced-search-dialog')).toBeInTheDocument();
+  });
+
+  it('opens the containing directory from a search result context menu', async () => {
+    await openAndRender();
+    await startSearch('report');
+    appendSearchResult('search-1', resultItem('report.txt', '/root/documents/work/report.txt'));
+    completeSearch('search-1', 'finished');
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('report.txt')).toBeInTheDocument());
+
+    const row = screen.getByText('report.txt').closest('tr') as HTMLElement;
+    fireEvent.contextMenu(row);
+    await tick();
+    const openContaining = screen.getByText('Open containing directory') as HTMLButtonElement;
+    expect(openContaining).not.toBeDisabled();
+    fireEvent.click(openContaining);
+    await tick();
+    // A new window opened at the result's parent folder.
+    expect(get(windows).some((w) => w.path === '/root/documents/work')).toBe(true);
   });
 });
