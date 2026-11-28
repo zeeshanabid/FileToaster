@@ -12,6 +12,7 @@
   import { auth, login, checkSession } from '$lib/store/auth';
   import { uploadManager } from '$lib/fs/upload';
   import { fetchUploadConfig } from '$lib/fs/api';
+  import { cancelAllRunningSearches } from '$lib/store/search';
 
   type LoginDetail = { username: string; password: string };
   async function handleLogin(event: CustomEvent<LoginDetail>) {
@@ -48,6 +49,13 @@
         .catch(() => {
           // A missing/unreachable config falls back to the manager defaults.
         });
+
+      // Cancel all running search tasks when the page is about to unload
+      // (browser refresh, tab close, navigation away). This ensures server
+      // resources are freed and queued tasks can proceed.
+      window.addEventListener('pagehide', () => {
+        void cancelAllRunningSearches();
+      });
     }
   });
 </script>

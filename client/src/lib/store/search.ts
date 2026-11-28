@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import type { SearchRequest, SearchResultItem } from '$lib/fs/api';
+import { cancelTask } from '$lib/fs/api';
 import {
   presetToDateRange,
   sizeToBytes,
@@ -314,4 +315,18 @@ export function resetSearchStore(): void {
 // getSearchSession returns the current session for a task id (non-reactive).
 export function getSearchSession(taskID: string): SearchSession | undefined {
   return get(searchSessions)[taskID];
+}
+
+// cancelAllRunningSearches finds all search sessions with status 'running' and
+// sends a cancel request for each. Called on page unload (refresh/close) to stop
+// all in-progress searches server-side.
+export async function cancelAllRunningSearches(): Promise<void> {
+  const sessions = get(searchSessions);
+  const runningTaskIDs = Object.entries(sessions)
+    .filter(([, session]) => session.status === 'running')
+    .map(([taskID]) => taskID);
+
+  await Promise.all(
+    runningTaskIDs.map((taskID) => cancelTask(taskID).catch(() => {}))
+  );
 }
