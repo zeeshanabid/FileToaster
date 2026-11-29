@@ -1,13 +1,13 @@
 <script lang="ts">
   import '../app.css';
   import { browser } from '$app/environment';
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import Login from '$lib/components/Login.svelte';
   import Desktop from '$lib/components/Desktop.svelte';
   import Taskbar from '$lib/components/Taskbar.svelte';
-import Window from '$lib/components/Window.svelte';
-import ImagePreviewWindow from '$lib/components/ImagePreviewWindow.svelte';
-import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
+  import Window from '$lib/components/Window.svelte';
+  import ImagePreviewWindow from '$lib/components/ImagePreviewWindow.svelte';
+  import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
   import ChangePassword from '$lib/components/ChangePassword.svelte';
   import ShortcutsOverlay from '$lib/components/ShortcutsOverlay.svelte';
   import { windows } from '$lib/store/windows';
@@ -15,10 +15,18 @@ import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
   import { uploadManager } from '$lib/fs/upload';
   import { fetchUploadConfig } from '$lib/fs/api';
   import { cancelAllRunningSearches } from '$lib/store/search';
+  import { showTaskToast } from '$lib/store/notifications';
 
   type LoginDetail = { username: string; password: string };
   async function handleLogin(event: CustomEvent<LoginDetail>) {
     await login(event.detail.username, event.detail.password);
+  }
+
+  function handleFlash(event: CustomEvent<string | null>) {
+    const message = event.detail;
+    if (message) {
+      showTaskToast(message, `flash-${Date.now()}`);
+    }
   }
 
   // Change-password dialog visibility. Held at the page root (rendered inside
@@ -52,12 +60,21 @@ import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
           // A missing/unreachable config falls back to the manager defaults.
         });
 
+      // Listen for flash messages (e.g., file save errors) and show toast notifications
+      window.addEventListener('filetoaster:flash', handleFlash as EventListener);
+
       // Cancel all running search tasks when the page is about to unload
       // (browser refresh, tab close, navigation away). This ensures server
       // resources are freed and queued tasks can proceed.
       window.addEventListener('pagehide', () => {
         void cancelAllRunningSearches();
       });
+    }
+  });
+
+  onDestroy(() => {
+    if (browser) {
+      window.removeEventListener('filetoaster:flash', handleFlash as EventListener);
     }
   });
 </script>
