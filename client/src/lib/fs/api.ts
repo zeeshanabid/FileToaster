@@ -493,6 +493,20 @@ export async function cancelTask(id: string): Promise<void> {
   );
 }
 
+// previewFile requests a preview token for a single image path (POST
+// /api/preview), returning the token. The caller then loads
+// /preview/{token}, which streams the image; the source path is only ever
+// sent in this POST body, never in the preview URL, so the streaming
+// request can be confined server-side to the bound file. The token is
+// reusable within its TTL (unlike download tokens which are consumed).
+export async function previewFile(path: string): Promise<string> {
+  const res = await postJSON<DownloadResponse>('/api/preview', { path });
+  if (!res.token) {
+    throw new ApiError('the server did not issue a preview token');
+  }
+  return res.token;
+}
+
 // --- Upload (chunked + resumable) -------------------------------------------
 // Upload sends selected files and directories recursively into a destination
 // folder, chunked per file into fixed-size blobs, in a resumable session. A

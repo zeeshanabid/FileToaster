@@ -12,6 +12,7 @@
     takeReveal,
     toggleMinimize,
     updateWindow,
+    getOrCreatePreviewWindow,
     windows,
     type AppWindow
   } from '$lib/store/windows';
@@ -393,6 +394,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     lastClicked = p;
     cursor = p;
     kbAnchor = p;
+    notifyPreviewUpdate(p);
   }
   function togglePath(p: string) {
     const next = new Set(selected);
@@ -407,6 +409,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     lastClicked = p;
     cursor = p;
     kbAnchor = p;
+    notifyPreviewUpdate(p);
   }
   function rangeSelect(anchor: string, target: string) {
     const order = rows.map((r) => r.path);
@@ -424,6 +427,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     // Keep the original range start stable so repeated shift-clicks (and
     // shift+arrow afterwards) extend from where the range began.
     kbAnchor = anchor;
+    notifyPreviewUpdate(target);
   }
   function onRowClick(e: MouseEvent, row: Entry) {
     if (e.ctrlKey || e.metaKey) {
@@ -457,6 +461,11 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     lastClicked = null;
     cursor = null;
     kbAnchor = null;
+    // Notify preview if first item is an image
+    const firstEntry = entries[0];
+    if (firstEntry && firstEntry.type === 'file' && isImageFile(firstEntry.name)) {
+      notifyPreviewUpdate(firstEntry.path);
+    }
   }
 
   // --- context (right-click) menu -------------------------------------------
@@ -519,6 +528,10 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
         break;
       case 'download':
         confirmDownload();
+        break;
+      case 'preview':
+      case 'open-image':
+        openImagePreview();
         break;
       case 'decompress':
         startDecompress();
@@ -748,6 +761,12 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     lastClicked = null;
     cursor = null;
     kbAnchor = null;
+    // Notify preview window to clear (no image selected)
+    if (win) {
+      window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
+        detail: { windowId: win.id, path: '' }
+      }));
+    }
   }
 
   // --- cut + move: paste branches to a tracked move task when cutMode is set ---
@@ -1009,6 +1028,49 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
       if (token) window.location.assign('/downloads/' + token);
     } catch (err) {
       flash(err instanceof Error ? err.message : 'could not download');
+    }
+  }
+
+  // Check if a file is an image by extension
+  function isImageFile(name: string): boolean {
+    const ext = name.toLowerCase().split('.').pop();
+    return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl'].includes(ext ?? '');
+  }
+
+  // Check if the current selection is a single image file
+  const previewEntries = $derived(
+    entries.filter((it) => selected.has(it.path)).map((it) => ({ path: it.path, name: it.name, type: it.type }))
+  );
+  const canPreview = $derived(
+    previewEntries.length === 1 && previewEntries[0].type === 'file' && isImageFile(previewEntries[0].name)
+  );
+
+  // Open image preview window for the selected image
+  async function openImagePreview(row?: Entry) {
+    if (!win) return;
+    // If row is provided (from double-click), use it directly
+    // Otherwise fall back to selected item (from context menu, Enter key, etc.)
+    const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
+    if (!targetRow || targetRow.type !== 'file' || !isImageFile(targetRow.name)) return;
+    const imagePath = targetRow.path;
+    const imageName = targetRow.name;
+    const rootPath = win.rootPath;
+    // Get or create preview window for this file window
+    const previewWindowId = getOrCreatePreviewWindow(win.id, imageName, imagePath, rootPath);
+    // Dispatch event to update preview (in case it's already open with a different image)
+    window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
+      detail: { windowId: win.id, path: imagePath }
+    }));
+  }
+
+  // Dispatch event to update preview window when selection changes
+  function notifyPreviewUpdate(path: string) {
+    if (!win) return;
+    const entry = entries.find((it) => it.path === path);
+    if (entry && entry.type === 'file' && isImageFile(entry.name)) {
+      window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
+        detail: { windowId: win.id, path: entry.path }
+      }));
     }
   }
 
@@ -1577,15 +1639,22 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
       }
     }
     scrollPathIntoView(target.path);
+    notifyPreviewUpdate(target.path);
   }
 
   // Enter opens the directory under the keyboard cursor (or the single selected
-  // directory); Enter on a file is intentionally a no-op.
+  // directory); Enter on an image file opens the preview.
   function openCursorDirectory() {
     const candidate = cursor ? rows.find((r) => r.path === cursor) : undefined;
     const single = selected.size === 1 ? rows.find((r) => selected.has(r.path)) : undefined;
     const target = candidate ?? single;
-    if (target && target.type === 'dir') void navigate(target.path);
+    if (target) {
+      if (target.type === 'dir') {
+        void navigate(target.path);
+      } else if (isImageFile(target.name)) {
+        openImagePreview();
+      }
+    }
   }
 
   function scrollPathIntoView(path: string) {
@@ -2310,13 +2379,13 @@ function headerLabel(key: SortKey): string {
                   data-row-path={row.path}
                   draggable={selected.has(row.path)}
                    onclick={(e) => onRowClick(e, row)}
-                   ondblclick={() => (row.type === 'dir' && navigate(row.path))}
+                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isImageFile(row.name)) { selectOnly(row.path); openImagePreview(row); } }}
                    ondragstart={(e) => onRowDragStart(e, row)}
                    oncontextmenu={(e) => onRowContextMenu(e, row)}
                 >
                   <td class="name">
                     <span class="fg" aria-hidden="true">
-                      <FileIcon type={row.type === 'dir' ? 'folder' : 'doc'} />
+                      <FileIcon type={row.type === 'dir' ? 'folder' : isImageFile(row.name) ? 'image' : 'doc'} />
                     </span>
                     <span class="rname">{row.name}</span>
                   </td>

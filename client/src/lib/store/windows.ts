@@ -1,9 +1,13 @@
 import { writable, get, type Writable } from 'svelte/store';
 import { basename, isWithin } from '$lib/fs/paths';
 
+export type WindowType = 'file' | 'preview';
+
 export interface AppWindow {
   id: string;
-  // name is the display label in the title bar (the folder's name).
+  // type distinguishes file windows from preview windows
+  type: WindowType;
+  // name is the display label in the title bar (the folder's name for file windows, image name for preview).
   name: string;
   // rootPath is the allowed root this window belongs to.
   rootPath: string;
@@ -15,6 +19,11 @@ export interface AppWindow {
   height: number;
   zIndex: number;
   minimized: boolean;
+  // Preview-specific fields
+  previewToken?: string;
+  previewPath?: string;
+  // For preview windows: the parent file window ID that owns this preview
+  parentWindowId?: string;
 }
 
 // Window manager backed by a writable store. Clicking a folder icon always
@@ -30,6 +39,9 @@ let windowIdCounter = 0;
 // Both the title bar and the taskbar derive from this so they stay in sync as
 // the user navigates (navigation updates `path` in the store).
 export function displayName(win: AppWindow): string {
+  if (win.type === 'preview') {
+    return win.name; // For preview windows, name is the image filename
+  }
   return win.path === win.rootPath ? win.name : basename(win.path);
 }
 
@@ -52,6 +64,7 @@ export function openWindow(root: { name: string; path: string; rootPath?: string
     const offset = (list.length % 6) * 28;
     const opened: AppWindow = {
       id: generateWindowId(root.path),
+      type: 'file',
       name: root.name,
       rootPath: root.rootPath ?? root.path,
       path: root.path,
@@ -64,6 +77,50 @@ export function openWindow(root: { name: string; path: string; rootPath?: string
     };
     return [...list, opened];
   });
+}
+
+// Find or create a preview window for a parent file window.
+// Returns the preview window ID.
+export function getOrCreatePreviewWindow(parentWindowId: string, imageName: string, imagePath: string, rootPath: string): string {
+  let previewId: string | null = null;
+  windows.update((list) => {
+    // Look for existing preview window for this parent
+    const existing = list.find(w => w.type === 'preview' && w.parentWindowId === parentWindowId);
+    if (existing) {
+      previewId = existing.id;
+      // Update the preview window with new image info and bring to front
+      nextZ += 1;
+      return list.map(w => w.id === existing.id ? { ...w, name: imageName, previewPath: imagePath, zIndex: nextZ, minimized: false } : w);
+    }
+    // Create new preview window
+    nextZ += 1;
+    const offset = (list.length % 6) * 28;
+    const preview: AppWindow = {
+      id: generateWindowId(rootPath),
+      type: 'preview',
+      name: imageName,
+      rootPath,
+      path: rootPath, // Preview windows don't navigate, so path stays at root
+      x: 90 + offset,
+      y: 70 + offset,
+      width: 640,
+      height: 480,
+      zIndex: nextZ,
+      minimized: false,
+      previewPath: imagePath,
+      parentWindowId
+    };
+    previewId = preview.id;
+    return [...list, preview];
+  });
+  return previewId!;
+}
+
+// Get the preview window ID for a parent file window, if it exists.
+export function getPreviewWindowForParent(parentWindowId: string): string | null {
+  const list = get(windows);
+  const preview = list.find(w => w.type === 'preview' && w.parentWindowId === parentWindowId);
+  return preview?.id ?? null;
 }
 
 // Find all open windows that are currently showing the given path (or a parent of it).

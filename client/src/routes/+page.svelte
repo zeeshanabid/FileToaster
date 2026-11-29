@@ -6,6 +6,7 @@
   import Desktop from '$lib/components/Desktop.svelte';
   import Taskbar from '$lib/components/Taskbar.svelte';
   import Window from '$lib/components/Window.svelte';
+  import ImagePreviewWindow from '$lib/components/ImagePreviewWindow.svelte';
   import ChangePassword from '$lib/components/ChangePassword.svelte';
   import ShortcutsOverlay from '$lib/components/ShortcutsOverlay.svelte';
   import { windows } from '$lib/store/windows';
@@ -66,7 +67,11 @@
   <div class="shell">
     <Desktop />
     {#each $windows as win (win.id)}
-      <Window window={win} />
+      {#if win.type === 'preview'}
+        <ImagePreviewWindow window={win} />
+      {:else}
+        <Window window={win} />
+      {/if}
     {/each}
     <Taskbar onChangePassword={openChangePassword} />
     <ChangePassword open={showChangePassword} on:close={closeChangePassword} />
