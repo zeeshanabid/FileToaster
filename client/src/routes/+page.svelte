@@ -73,7 +73,9 @@
   });
 
   onDestroy(() => {
-    window.removeEventListener('filetoaster:flash', handleFlash as EventListener);
+    if (browser) {
+      window.removeEventListener('filetoaster:flash', handleFlash as EventListener);
+    }
   });
 </script>
 
