@@ -90,6 +90,12 @@ export interface MoveMeta {
   items: Array<{ src: string; dst: string }>;
 }
 
+// SearchMeta is the search operation's metadata, carried in a task's Meta field.
+// It contains the current matches count.
+export interface SearchMeta {
+  matches: number;
+}
+
 // CompressMeta is the compress operation's plan, carried in a task's Meta field:
 // the archive format, the resolved in-place destination, and the number of
 // sources archived. It stays opaque to the client's task rendering.

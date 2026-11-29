@@ -200,6 +200,7 @@ import ConfirmDecompress from './ConfirmDecompress.svelte';
   let searchActive = $state(false);
   let searchQuery = $state('');
   let searchTaskID = $state<string | null>(null);
+  let searchSubmitting = $state(false); // true while POST /api/search is in flight
   let advancedOpen = $state(false);
   let advancedFilters = $state<AdvancedFilters>(defaultAdvancedFilters());
   let searchInputEl: HTMLInputElement | null = $state(null);
@@ -210,7 +211,7 @@ import ConfirmDecompress from './ConfirmDecompress.svelte';
 
   // searchSession is this window's live session for its current search task.
   const searchSession = $derived(searchTaskID ? $searchSessions[searchTaskID] ?? null : null);
-  const searchRunning = $derived(!!searchSession && searchSession.status === 'running');
+  const searchRunning = $derived(searchSubmitting || (!!searchSession && searchSession.status === 'running'));
   // `showSearchResults` gates the listing swap: show search results only after search has been executed.
   const showSearchResults = $derived(searchActive && searchExecuted);
   const searchResults = $derived<Entry[]>(searchSession ? searchSession.results : []);
@@ -297,7 +298,11 @@ import ConfirmDecompress from './ConfirmDecompress.svelte';
     }
     const root = win ? win.path : winProp.path;
     try {
+      // Show spinner immediately (optimistic) while waiting for server to acknowledge
+      searchActive = true;
+      searchSubmitting = true;
       const res = await submitSearch(buildSearchRequest(advancedFilters, query, root));
+      searchSubmitting = false;
       if (seq !== searchSeq) {
         // A newer search superseded this submit while it was in flight: stop the
         // one we just started so two searches never run in the same window.
@@ -310,10 +315,11 @@ import ConfirmDecompress from './ConfirmDecompress.svelte';
       if (res.taskID) {
         beginSearch(res.taskID, { rootPath: root, query });
         searchTaskID = res.taskID;
-        searchActive = true;
         searchExecuted = true;
       }
     } catch (err) {
+      searchSubmitting = false;
+      searchActive = false;
       flash(err instanceof Error ? err.message : 'could not search');
     }
   }

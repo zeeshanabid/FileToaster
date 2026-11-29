@@ -1,6 +1,7 @@
 package task
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 )
@@ -35,6 +36,9 @@ type Progression struct {
 	// so an event sink that publishes to the SSE hub never runs while the
 	// Progression lock is held.
 	eventSink func(name string, data []byte)
+	// metaSink receives operation-specific metadata updates (e.g. search matches
+	// count) to be stored in the task's Meta field.
+	metaSink func(json.RawMessage)
 }
 
 // SetSink installs the callback that receives progress snapshots.
@@ -50,6 +54,24 @@ func (p *Progression) SetEventSink(sink func(name string, data []byte)) {
 	p.mu.Lock()
 	p.eventSink = sink
 	p.mu.Unlock()
+}
+
+// SetMetaSink installs the callback that receives task metadata updates.
+func (p *Progression) SetMetaSink(sink func(json.RawMessage)) {
+	p.mu.Lock()
+	p.metaSink = sink
+	p.mu.Unlock()
+}
+
+// SetMeta updates the task's metadata (e.g. search matches count). It is a no-op
+// until a meta sink is installed by the pool.
+func (p *Progression) SetMeta(meta json.RawMessage) {
+	p.mu.Lock()
+	sink := p.metaSink
+	p.mu.Unlock()
+	if sink != nil {
+		sink(meta)
+	}
 }
 
 // ReportEvent publishes an arbitrary named event with a JSON (or otherwise

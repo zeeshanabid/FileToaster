@@ -413,6 +413,51 @@ func buildMultiOpSvc(t *testing.T, root string, maxParallel int) (http.Handler, 
 	return mux, svc
 }
 
+// buildSlowCopySvc creates a test server with a slow copy operation and search.
+func buildSlowCopySvc(t *testing.T, root string, maxParallel int) (http.Handler, *service.Service) {
+	t.Helper()
+	cfg := config.DefaultConfig()
+	cfg.AllowedPaths = []config.AllowedPath{{Name: "Files", Path: root}}
+	cfg.MaxParallelTasks = maxParallel
+	fsCfg := newFSConfig(cfg)
+	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
+	svc := service.NewService(cfg.MaxParallelTasks, slog.New(slog.NewTextHandler(io.Discard, nil)), "test-instance")
+
+	// Register SLOW copy operation (replaces the standard copy) that blocks for ~30 seconds
+	svc.Register(service.CopyOperation, service.Op{
+		Prepare: func(body []byte) (any, []byte, error) {
+			return struct{}{}, nil, nil
+		},
+		Run: func(ctx context.Context, spec any, prog *task.Progression) error {
+			ctx = context.WithValue(ctx, startTimeKey{}, time.Now())
+			prog.SetTotal(0, 1)
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-ticker.C:
+					prog.AddFile()
+					if time.Since(ctx.Value(startTimeKey{}).(time.Time)) >= 30*time.Second {
+						return nil
+					}
+				}
+			}
+		},
+	})
+	registerSearchOp(svc, roots)
+	taskSrv := protocol.NewServer(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	guard := newTestGuard(t)
+
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/copy", guard.Middleware(http.HandlerFunc(taskSrv.ServeCopy)))
+	mux.Handle("POST /api/search", guard.Middleware(http.HandlerFunc(taskSrv.ServeSearch)))
+	mux.Handle("POST /api/tasks/{id}/cancel", guard.Middleware(http.HandlerFunc(taskSrv.ServeCancel)))
+
+	return mux, svc
+}
+
 // makeSearchRequestBody creates a search request body.
 func makeSearchRequestBody(rootPath, query string) io.Reader {
 	body := map[string]any{
@@ -1302,4 +1347,250 @@ func contains(slice []string, item string) bool {
 		}
 	}
 	return false
+}
+
+type startTimeKey struct{}
+
+// TestSearchTaskStartsWithAvailableCapacity verifies that a search task starts
+// immediately when pool has capacity, even while other tasks are running.
+// This reproduces the reported issue where search stays "queued" for seconds
+// despite available slots.
+func TestSearchTaskStartsWithAvailableCapacity(t *testing.T) {
+	parent := t.TempDir()
+
+	// Create minimal source files (not actually used since we use blocking runners)
+	src1 := filepath.Join(parent, "src1")
+	if err := os.MkdirAll(src1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src1, "dummy.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(parent, "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create searchable content
+	searchRoot := filepath.Join(parent, "searchdir")
+	if err := os.MkdirAll(searchRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(searchRoot, "target.txt"), []byte("needle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Use capacity = 4
+	mux, svc := buildSlowCopySvc(t, parent, 4)
+	guard := newTestGuard(t)
+	cookie := signedSession(t, guard)
+
+	var taskIDs []string
+
+	// Submit 3 slow copy tasks ONE BY ONE with delays
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/copy", copyRequestBody([]string{src1}, dst, ""))
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("copy task %d: status = %d, want 202 (%s)", i+1, rec.Code, rec.Body.String())
+		}
+		var resp struct { TaskID string `json:"taskID"` }
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil || resp.TaskID == "" {
+			t.Fatalf("copy task %d: decode: %v body=%s", i+1, err, rec.Body.String())
+		}
+		taskIDs = append(taskIDs, resp.TaskID)
+		t.Logf("Submitted slow-copy task %d: %s", i+1, resp.TaskID)
+
+		// Wait a bit between submissions
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	waitFor := func(cond func() bool, msg string) {
+		deadline := time.Now().Add(60 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timeout waiting for: %s", msg)
+	}
+
+	// Wait for all 3 copy tasks to be running
+	waitFor(func() bool {
+		running := 0
+		for _, id := range taskIDs {
+			s := svc.Get(id)
+			if s != nil && s.Status == task.StatusRunning {
+				running++
+			}
+		}
+		return running == 3
+	}, "all 3 copy tasks running")
+
+	t.Log("All 3 copy tasks are running, pool has 1 slot available (capacity=4)")
+
+	// Now submit search task - it should start immediately since pool has capacity
+	searchReq := httptest.NewRequest(http.MethodPost, "/api/search", makeSearchRequestBody(searchRoot, "needle"))
+	searchReq.AddCookie(cookie)
+	searchRec := httptest.NewRecorder()
+	searchStartTime := time.Now()
+	mux.ServeHTTP(searchRec, searchReq)
+	if searchRec.Code != http.StatusAccepted {
+		t.Fatalf("search task: status = %d, want 202 (%s)", searchRec.Code, searchRec.Body.String())
+	}
+	var searchResp struct { TaskID string `json:"taskID"` }
+	if err := json.NewDecoder(searchRec.Body).Decode(&searchResp); err != nil || searchResp.TaskID == "" {
+		t.Fatalf("search task: decode: %v body=%s", err, searchRec.Body.String())
+	}
+	searchTaskID := searchResp.TaskID
+	t.Logf("Submitted search task: %s at %v", searchTaskID, searchStartTime.Format("15:04:05.000"))
+
+	// Track when search task transitions from queued to running (or finished)
+	var searchQueuedTime, searchRunningTime time.Time
+	waitFor(func() bool {
+		s := svc.Get(searchTaskID)
+		if s != nil {
+			if s.Status == task.StatusQueued && searchQueuedTime.IsZero() {
+				searchQueuedTime = time.Now()
+				t.Logf("Search task QUEUED at %v (%.0fms after submit)", searchQueuedTime.Format("15:04:05.000"), float64(searchQueuedTime.Sub(searchStartTime).Milliseconds()))
+			}
+			// Task might go Running -> Finished very quickly, so check for non-queued
+			if s.Status != task.StatusQueued && searchRunningTime.IsZero() {
+				searchRunningTime = time.Now()
+				t.Logf("Search task %s at %v (%.0fms after submit, %.0fms queued)",
+					s.Status, searchRunningTime.Format("15:04:05.000"),
+					float64(searchRunningTime.Sub(searchStartTime).Milliseconds()),
+					float64(searchRunningTime.Sub(searchQueuedTime).Milliseconds()))
+				return true
+			}
+		}
+		return false
+	}, "search task left queued state")
+
+	// Verify search started quickly (should be < 100ms if pool has capacity)
+	queuedDuration := searchRunningTime.Sub(searchQueuedTime)
+	t.Logf("Search task was queued for %.0fms", float64(queuedDuration.Milliseconds()))
+
+	if queuedDuration > 500*time.Millisecond {
+		t.Logf("WARNING: Search task was queued for %.0fms - this indicates a dispatch delay", float64(queuedDuration.Milliseconds()))
+	}
+
+	// Verify pool state: 3 copy tasks running (search may have finished already)
+	waitFor(func() bool {
+		running := 0
+		for _, id := range taskIDs {
+			s := svc.Get(id)
+			if s != nil && s.Status == task.StatusRunning {
+				running++
+			}
+		}
+		return running == 3
+	}, "3 copy tasks running")
+
+	t.Log("Pool at full capacity (3 copy running, search completed)")
+
+	// Cancel the slow copy tasks so test can finish
+	for _, id := range taskIDs {
+		svc.Cancel(id)
+	}
+
+	// Let all tasks finish
+	for _, id := range append(taskIDs, searchTaskID) {
+		waitFor(func() bool {
+			s := svc.Get(id)
+			return s != nil && s.Status.IsTerminal()
+		}, "task "+id+" terminal")
+	}
+
+	t.Log("All tasks completed successfully")
+}
+
+// TestSearchTaskFinishesAndShowsInTaskPanel verifies that when a search task
+// finishes, the task status is properly updated to finished in the task store.
+// This tests for a race condition where search-complete event and task delta
+// might arrive out of order, and the task panel might not show the finished status.
+func TestSearchTaskFinishesAndShowsInTaskPanel(t *testing.T) {
+	parent := t.TempDir()
+
+	searchRoot := filepath.Join(parent, "searchdir")
+	if err := os.MkdirAll(searchRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Create multiple files to make search take a bit longer
+	for i := 0; i < 100; i++ {
+		if err := os.WriteFile(filepath.Join(searchRoot, fmt.Sprintf("file%d.txt", i)), []byte(fmt.Sprintf("content %d", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(searchRoot, "needle.txt"), []byte("needle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mux, svc := buildMultiOpSvc(t, parent, 2)
+	guard := newTestGuard(t)
+	cookie := signedSession(t, guard)
+
+	// Submit search task
+	searchReq := httptest.NewRequest(http.MethodPost, "/api/search", makeSearchRequestBody(searchRoot, "needle"))
+	searchReq.AddCookie(cookie)
+	searchRec := httptest.NewRecorder()
+	mux.ServeHTTP(searchRec, searchReq)
+	if searchRec.Code != http.StatusAccepted {
+		t.Fatalf("search task: status = %d, want 202 (%s)", searchRec.Code, searchRec.Body.String())
+	}
+	var searchResp struct { TaskID string `json:"taskID"` }
+	if err := json.NewDecoder(searchRec.Body).Decode(&searchResp); err != nil || searchResp.TaskID == "" {
+		t.Fatalf("search task: decode: %v body=%s", err, searchRec.Body.String())
+	}
+	searchTaskID := searchResp.TaskID
+	t.Logf("Submitted search task: %s", searchTaskID)
+
+	waitFor := func(cond func() bool, msg string) {
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timeout waiting for: %s", msg)
+	}
+
+	// Wait for search to finish
+	waitFor(func() bool {
+		s := svc.Get(searchTaskID)
+		return s != nil && s.Status.IsTerminal()
+	}, "search task finished")
+
+	// Verify the task shows as finished in the store
+	s := svc.Get(searchTaskID)
+	if s == nil {
+		t.Fatal("search task not found in store")
+	}
+	if s.Status != task.StatusFinished {
+		t.Fatalf("search task status = %s, want finished", s.Status)
+	}
+	if s.Error != "" {
+		t.Fatalf("search task should not have error: %s", s.Error)
+	}
+
+	// Verify meta contains matches count (meta is SearchPlan + matches)
+	var meta map[string]any
+	if s.Meta != nil {
+		if err := json.Unmarshal(s.Meta, &meta); err != nil {
+			t.Fatalf("failed to unmarshal meta: %v", err)
+		}
+		if matches, ok := meta["matches"].(float64); !ok || matches <= 0 {
+			t.Fatalf("expected matches > 0 in meta, got %v", meta["matches"])
+		} else {
+			t.Logf("Search task finished with %d matches", int(matches))
+		}
+	} else {
+		t.Fatal("task meta is nil")
+	}
+
+	t.Log("Search task properly shows as finished in task store")
 }

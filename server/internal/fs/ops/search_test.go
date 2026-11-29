@@ -324,3 +324,124 @@ func TestSearchRunCancellation(t *testing.T) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
+
+// TestSearchRunMatchesNeverExceedsScanned verifies that matches count is always
+// less than or equal to scanned count. Every entry (file or directory) is
+// counted as scanned when inspected; matches are a subset of those.
+func TestSearchRunMatchesNeverExceedsScanned(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"match.txt":       "x",
+		"nomatch.txt":     "y",
+		"match-dir/file":  "x",
+		"other-dir/file":  "y",
+	})
+	// Tree created:
+	// match.txt (file)
+	// nomatch.txt (file)
+	// match-dir/ (dir)
+	// match-dir/file (file)
+	// other-dir/ (dir)
+	// other-dir/file (file)
+	// Total: 6 entries scanned (2 dirs + 4 files at root level)
+	// Query "match" matches: match.txt, match-dir, match-dir/file = 3 matches
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "match"})
+
+	prog := &task.Progression{}
+	var scanned, matches int
+	prog.SetEventSink(func(name string, data []byte) {
+		if name == "search-complete" {
+			var totals map[string]int
+			json.Unmarshal(data, &totals)
+			scanned = totals["scanned"]
+			matches = totals["matches"]
+		}
+	})
+	SearchRun(context.Background(), plan, prog)
+
+	if scanned != 6 {
+		t.Fatalf("scanned = %d, want 6 (match.txt, nomatch.txt, match-dir, match-dir/file, other-dir, other-dir/file)", scanned)
+	}
+	if matches != 3 {
+		t.Fatalf("matches = %d, want 3 (match.txt, match-dir, match-dir/file)", matches)
+	}
+	if matches > scanned {
+		t.Fatalf("matches (%d) > scanned (%d) - invariant violated", matches, scanned)
+	}
+}
+
+// TestSearchRunDirectoryMatchesCountedInScanned verifies that directories are
+// included in the scanned count even though they don't call AddFile.
+func TestSearchRunDirectoryMatchesCountedInScanned(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"match-dir/nested.txt": "x",
+		"other/file.txt":       "y",
+	})
+	// Query "match" matches 1 directory (match-dir)
+	// Total entries: 2 dirs + 2 files = 4 scanned
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "match"})
+
+	prog := &task.Progression{}
+	var scanned, matches int
+	prog.SetEventSink(func(name string, data []byte) {
+		if name == "search-complete" {
+			var totals map[string]int
+			json.Unmarshal(data, &totals)
+			scanned = totals["scanned"]
+			matches = totals["matches"]
+		}
+	})
+	SearchRun(context.Background(), plan, prog)
+
+	if scanned != 4 {
+		t.Fatalf("scanned = %d, want 4 (2 dirs + 2 files)", scanned)
+	}
+	if matches != 1 {
+		t.Fatalf("matches = %d, want 1 (match-dir)", matches)
+	}
+	if matches > scanned {
+		t.Fatalf("matches (%d) > scanned (%d) - invariant violated", matches, scanned)
+	}
+}
+
+// TestSearchRunSearchCompleteEmitted verifies that the search-complete event
+// is always emitted when the search finishes (not cancelled).
+func TestSearchRunSearchCompleteEmitted(t *testing.T) {
+	root := writeTree(t, map[string]string{"a.txt": "x"})
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "a"})
+
+	prog := &task.Progression{}
+	completeEmitted := false
+	prog.SetEventSink(func(name string, data []byte) {
+		if name == "search-complete" {
+			completeEmitted = true
+		}
+	})
+	SearchRun(context.Background(), plan, prog)
+
+	if !completeEmitted {
+		t.Fatal("search-complete event not emitted")
+	}
+}
+
+// TestSearchRunCancelledDoesNotEmitSearchComplete verifies that when a search
+// is cancelled, search-complete is not emitted (the walk aborts early).
+func TestSearchRunCancelledDoesNotEmitSearchComplete(t *testing.T) {
+	root := writeTree(t, map[string]string{"a.txt": "x", "b.txt": "y"})
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "txt"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Cancel immediately
+
+	prog := &task.Progression{}
+	completeEmitted := false
+	prog.SetEventSink(func(name string, data []byte) {
+		if name == "search-complete" {
+			completeEmitted = true
+		}
+	})
+	SearchRun(ctx, plan, prog)
+
+	if completeEmitted {
+		t.Fatal("search-complete should not be emitted for cancelled search")
+	}
+}

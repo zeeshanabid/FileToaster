@@ -133,27 +133,27 @@ func SearchResolve(roots *fs.Roots, req SearchRequest) (*SearchPlan, error) {
 // SearchRun walks the plan's root recursively (without following symlinked
 // directories), applies every filter with AND semantics, and streams each match
 // to the client as a "search-result" event. It reports progress as files scanned
-// against an upfront file count so the task panel shows a real 0..100 bar. A
-// "search-complete" event carrying the scanned/matches totals is emitted when the
-// walk finishes. Unreadable entries are skipped (like listing), and a cancelled
-// context aborts the walk and is returned as-is (the task is then cancelled).
+// (indeterminate progress bar) and emits a "search-complete" event with the
+// scanned/matches totals when the walk finishes. Unreadable entries are skipped
+// (like listing), and a cancelled context aborts the walk and is returned as-is
+// (the task is then cancelled).
 func SearchRun(ctx context.Context, plan *SearchPlan, prog *task.Progression) error {
-	// A best-effort upfront count of the files under the root gives the panel a
-	// determinate total. The walk below counts files as it goes; directories are
-	// matched too but are not part of the byte/file progress. The count honours
-	// cancellation so a cancelled search stops promptly instead of walking the
-	// whole tree first.
-	prog.SetTotal(0, countFiles(ctx, plan.RootPath))
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	// No upfront file count — progress is indeterminate.
+	// filesDone increments via prog.AddFile() during the walk so the task panel
+	// shows live counts without a determinate total.
+	// Total=0 means indeterminate progress bar on the client.
 
 	scanned := 0
 	matches := 0
-	emit := func(result SearchResult) {
-		if data, err := json.Marshal(result); err == nil {
-			prog.ReportEvent("search-result", data)
-		}
+	updateMeta := func() {
+		// Preserve the original SearchPlan and add matches count
+		planBytes, _ := json.Marshal(plan)
+		var planMap map[string]any
+		json.Unmarshal(planBytes, &planMap)
+		planMap["matches"] = matches
+		planMap["scanned"] = scanned
+		meta, _ := json.Marshal(planMap)
+		prog.SetMeta(meta)
 	}
 
 	walkErr := filepath.WalkDir(plan.RootPath, func(path string, d iofs.DirEntry, err error) error {
@@ -175,18 +175,26 @@ func SearchRun(ctx context.Context, plan *SearchPlan, prog *task.Progression) er
 		if infoErr != nil {
 			return nil
 		}
+		// Count every entry we inspect (files and directories) as scanned.
+		// This ensures matches <= scanned always holds.
+		scanned++
 		if d.IsDir() {
 			if result, ok := plan.matchDir(path, d.Name(), info); ok {
 				matches++
-				emit(result)
+				updateMeta()
+				if data, err := json.Marshal(result); err == nil {
+					prog.ReportEvent("search-result", data)
+				}
 			}
 			return nil
 		}
-		// A regular file: advance the progress bar even when it does not match.
-		scanned++
+		// A regular file: check if it matches.
 		if result, ok := plan.matchFile(path, d.Name(), info); ok {
 			matches++
-			emit(result)
+			updateMeta()
+			if data, err := json.Marshal(result); err == nil {
+				prog.ReportEvent("search-result", data)
+			}
 		}
 		prog.AddFile()
 		return nil
@@ -266,30 +274,6 @@ func (p *SearchPlan) match(path, name, kind string, info iofs.FileInfo, mimeType
 		Modified: modified,
 		MimeType: mimeType,
 	}, true
-}
-
-// countFiles counts the regular files under root, best-effort: unreadable
-// directories and files are skipped rather than failing the count. The walk
-// stops early when ctx is cancelled so a cancelled search does not count the
-// entire tree before returning.
-func countFiles(ctx context.Context, root string) int {
-	count := 0
-	_ = filepath.WalkDir(root, func(path string, d iofs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			if d != nil && d.IsDir() {
-				return iofs.SkipDir
-			}
-			return nil
-		}
-		if path != root && !d.IsDir() {
-			count++
-		}
-		return nil
-	})
-	return count
 }
 
 // searchTimes derives the created/modified times for a path. On systems with a
