@@ -301,3 +301,51 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
+
+// fsSaveRequest is the JSON body for saving a file.
+type fsSaveRequest struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// serveFsSave saves content to a file, confined to the allowed roots.
+func serveFsSave(w http.ResponseWriter, r *http.Request, cfg fsConfig) {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20) // 10 MiB max
+	var req fsSaveRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "the 'path' and 'content' request fields are required")
+		return
+	}
+	if req.Path == "" {
+		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
+		return
+	}
+
+	roots := fs.NewRoots(pathsOf(cfg)...)
+	resolved, err := roots.Resolve(req.Path)
+	if err != nil {
+		status, message := fsStatus(err)
+		writeError(w, status, message)
+		return
+	}
+
+	// Verify it's a file (not a directory)
+	info, err := os.Stat(resolved)
+	if err != nil {
+		status, message := fsStatus(err)
+		writeError(w, status, message)
+		return
+	}
+	if info.IsDir() {
+		writeError(w, http.StatusBadRequest, "cannot save to a directory")
+		return
+	}
+
+	// Write the content to the file
+	if err := os.WriteFile(resolved, []byte(req.Content), info.Mode()); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not save file")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}

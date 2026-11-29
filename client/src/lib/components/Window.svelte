@@ -13,6 +13,7 @@
     toggleMinimize,
     updateWindow,
     getOrCreatePreviewWindow,
+    getOrCreateTextPreviewWindow,
     windows,
     type AppWindow
   } from '$lib/store/windows';
@@ -533,6 +534,10 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
       case 'open-image':
         openImagePreview();
         break;
+      case 'preview-text':
+      case 'open-text':
+        openTextPreview();
+        break;
       case 'decompress':
         startDecompress();
         break;
@@ -1037,12 +1042,21 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl'].includes(ext ?? '');
   }
 
+  // Check if a file is a text file by extension
+  function isTextFile(name: string): boolean {
+    const ext = name.toLowerCase().split('.').pop();
+    return ['txt', 'md', 'log', 'json', 'yaml', 'yml', 'xml', 'csv', 'html', 'htm', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'hpp', 'sh', 'bash', 'zsh', 'fish', 'toml', 'ini', 'cfg', 'conf', 'properties', 'sql', 'php', 'rb', 'pl', 'lua', 'vim', 'dockerfile', 'gitignore', 'gitattributes', 'editorconfig', 'env', 'eslintrc', 'prettierrc', 'babelrc', 'stylelintrc', 'markdown', 'rst', 'tex', 'adoc', 'asciidoc'].includes(ext ?? '');
+  }
+
   // Check if the current selection is a single image file
   const previewEntries = $derived(
     entries.filter((it) => selected.has(it.path)).map((it) => ({ path: it.path, name: it.name, type: it.type }))
   );
   const canPreview = $derived(
     previewEntries.length === 1 && previewEntries[0].type === 'file' && isImageFile(previewEntries[0].name)
+  );
+  const canPreviewText = $derived(
+    previewEntries.length === 1 && previewEntries[0].type === 'file' && isTextFile(previewEntries[0].name)
   );
 
   // Open image preview window for the selected image
@@ -1060,6 +1074,22 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     // Dispatch event to update preview (in case it's already open with a different image)
     window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
       detail: { windowId: win.id, path: imagePath }
+    }));
+  }
+
+  // Open text preview window for the selected text file
+  async function openTextPreview(row?: Entry) {
+    if (!win) return;
+    const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
+    if (!targetRow || targetRow.type !== 'file' || !isTextFile(targetRow.name)) return;
+    const filePath = targetRow.path;
+    const fileName = targetRow.name;
+    const rootPath = win.rootPath;
+    // Get or create text preview window for this file window
+    const previewWindowId = getOrCreateTextPreviewWindow(win.id, fileName, filePath, rootPath);
+    // Dispatch event to update preview (in case it's already open with a different file)
+    window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
+      detail: { windowId: win.id, path: filePath }
     }));
   }
 
@@ -1643,7 +1673,7 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
   }
 
   // Enter opens the directory under the keyboard cursor (or the single selected
-  // directory); Enter on an image file opens the preview.
+  // directory); Enter on an image file opens the preview; Enter on a text file opens the text preview.
   function openCursorDirectory() {
     const candidate = cursor ? rows.find((r) => r.path === cursor) : undefined;
     const single = selected.size === 1 ? rows.find((r) => selected.has(r.path)) : undefined;
@@ -1653,6 +1683,8 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
         void navigate(target.path);
       } else if (isImageFile(target.name)) {
         openImagePreview();
+      } else if (isTextFile(target.name)) {
+        openTextPreview();
       }
     }
   }
@@ -2379,13 +2411,13 @@ function headerLabel(key: SortKey): string {
                   data-row-path={row.path}
                   draggable={selected.has(row.path)}
                    onclick={(e) => onRowClick(e, row)}
-                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isImageFile(row.name)) { selectOnly(row.path); openImagePreview(row); } }}
+                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isImageFile(row.name)) { selectOnly(row.path); openImagePreview(row); } else if (isTextFile(row.name)) { selectOnly(row.path); openTextPreview(row); } }}
                    ondragstart={(e) => onRowDragStart(e, row)}
                    oncontextmenu={(e) => onRowContextMenu(e, row)}
                 >
                   <td class="name">
                     <span class="fg" aria-hidden="true">
-                      <FileIcon type={row.type === 'dir' ? 'folder' : isImageFile(row.name) ? 'image' : 'doc'} />
+                      <FileIcon type={row.type === 'dir' ? 'folder' : isImageFile(row.name) ? 'image' : (isTextFile(row.name) ? 'text' : 'doc')} name={row.name} />
                     </span>
                     <span class="rname">{row.name}</span>
                   </td>
