@@ -5,8 +5,9 @@
   import Login from '$lib/components/Login.svelte';
   import Desktop from '$lib/components/Desktop.svelte';
   import Taskbar from '$lib/components/Taskbar.svelte';
-  import Window from '$lib/components/Window.svelte';
-  import ImagePreviewWindow from '$lib/components/ImagePreviewWindow.svelte';
+import Window from '$lib/components/Window.svelte';
+import ImagePreviewWindow from '$lib/components/ImagePreviewWindow.svelte';
+import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
   import ChangePassword from '$lib/components/ChangePassword.svelte';
   import ShortcutsOverlay from '$lib/components/ShortcutsOverlay.svelte';
   import { windows } from '$lib/store/windows';
@@ -69,6 +70,8 @@
     {#each $windows as win (win.id)}
       {#if win.type === 'preview'}
         <ImagePreviewWindow window={win} />
+      {:else if win.type === 'text-preview'}
+        <TextPreviewWindow window={win} />
       {:else}
         <Window window={win} />
       {/if}

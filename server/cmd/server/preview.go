@@ -47,7 +47,7 @@ type previewRequest struct {
 
 // servePreview handles POST /api/preview. It confines the single selected file
 // to the allowed roots and returns a token. The client then loads
-// /preview/{token}, which streams the image; the source path never leaves the
+// /preview/{token}, which streams the file; the source path never leaves the
 // POST body, so the preview endpoint can be confined server-side to its bound file.
 func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxPreviewRequestSize)
@@ -58,7 +58,7 @@ func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 	}
 	req.Path = strings.TrimSpace(req.Path)
 	if req.Path == "" {
-		writeError(w, http.StatusBadRequest, "select an image to preview")
+		writeError(w, http.StatusBadRequest, "select a file to preview")
 		return
 	}
 	roots := cfg.roots()
@@ -77,9 +77,9 @@ func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 		writeError(w, http.StatusBadRequest, "preview operates on a file, not a folder")
 		return
 	}
-	// Check if it's an image file by extension
-	if !isImageFile(resolved) {
-		writeError(w, http.StatusBadRequest, "selected file is not an image")
+	// Check if it's a previewable file (image or text)
+	if !isPreviewableFile(resolved) {
+		writeError(w, http.StatusBadRequest, "selected file cannot be previewed")
 		return
 	}
 	token := cfg.registry.Issue(resolved)
@@ -87,7 +87,7 @@ func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 }
 
 // servePreviewToken handles GET /preview/{token}. It looks up the token and
-// streams the bound image file. The token is NOT consumed, so it can be used
+// streams the bound file. The token is NOT consumed, so it can be used
 // multiple times (e.g., on window resize or reload).
 func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 	token := r.PathValue("token")
@@ -113,7 +113,7 @@ func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig
 		writeError(w, http.StatusInternalServerError, "could not stat file")
 		return
 	}
-	// Set headers for image streaming
+	// Set headers for streaming
 	w.Header().Set("Content-Type", mimeTypeForPath(path))
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Cache-Control", "public, max-age=3600") // Allow caching for 1 hour
@@ -122,11 +122,13 @@ func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig
 	_, _ = io.Copy(w, f)
 }
 
-// isImageFile checks if the file extension is a known image format.
-func isImageFile(path string) bool {
+// isPreviewableFile checks if the file extension is a known previewable format (image or text).
+func isPreviewableFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tif", ".tiff", ".ico", ".heic", ".avif", ".jxl":
+		return true
+	case ".txt", ".md", ".log", ".json", ".yaml", ".yml", ".xml", ".csv", ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".py", ".rs", ".go", ".java", ".c", ".cpp", ".h", ".hpp", ".sh", ".bash", ".zsh", ".fish", ".toml", ".ini", ".cfg", ".conf", ".properties", ".sql", ".php", ".rb", ".pl", ".lua", ".vim", ".dockerfile", ".gitignore", ".gitattributes", ".editorconfig", ".env", ".env.example", ".eslintrc", ".prettierrc", ".babelrc", ".stylelintrc", ".markdown", ".rst", ".tex", ".adoc", ".asciidoc":
 		return true
 	default:
 		return false
@@ -159,6 +161,64 @@ func mimeTypeForPath(path string) string {
 		return "image/avif"
 	case ".jxl":
 		return "image/jxl"
+	case ".txt", ".log", ".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".tex":
+		return "text/plain; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".yaml", ".yml":
+		return "application/yaml; charset=utf-8"
+	case ".xml":
+		return "application/xml; charset=utf-8"
+	case ".csv":
+		return "text/csv; charset=utf-8"
+	case ".html", ".htm":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8"
+	case ".ts", ".tsx":
+		return "text/x-typescript; charset=utf-8"
+	case ".jsx":
+		return "text/jsx; charset=utf-8"
+	case ".py":
+		return "text/x-python; charset=utf-8"
+	case ".rs":
+		return "text/x-rust; charset=utf-8"
+	case ".go":
+		return "text/x-go; charset=utf-8"
+	case ".java":
+		return "text/x-java; charset=utf-8"
+	case ".c", ".h":
+		return "text/x-c; charset=utf-8"
+	case ".cpp", ".hpp", ".cc", ".cxx":
+		return "text/x-c++; charset=utf-8"
+	case ".sh", ".bash", ".zsh", ".fish":
+		return "application/x-sh; charset=utf-8"
+	case ".toml":
+		return "application/toml; charset=utf-8"
+	case ".ini", ".cfg", ".conf", ".properties":
+		return "text/plain; charset=utf-8"
+	case ".sql":
+		return "application/sql; charset=utf-8"
+	case ".php":
+		return "application/x-httpd-php; charset=utf-8"
+	case ".rb":
+		return "text/x-ruby; charset=utf-8"
+	case ".pl":
+		return "text/x-perl; charset=utf-8"
+	case ".lua":
+		return "text/x-lua; charset=utf-8"
+	case ".vim":
+		return "text/x-vim; charset=utf-8"
+	case ".dockerfile":
+		return "text/x-dockerfile; charset=utf-8"
+	case ".gitignore", ".gitattributes", ".editorconfig":
+		return "text/plain; charset=utf-8"
+	case ".env", ".env.example":
+		return "text/plain; charset=utf-8"
+	case ".eslintrc", ".prettierrc", ".babelrc", ".stylelintrc":
+		return "application/json; charset=utf-8"
 	default:
 		return "application/octet-stream"
 	}
@@ -180,7 +240,7 @@ func previewMessage(err error) string {
 	case errors.Is(err, fs.ErrOutsideRoots):
 		return "access denied: path is outside allowed folders"
 	default:
-		return "could not open image"
+		return "could not open file"
 	}
 }
 
