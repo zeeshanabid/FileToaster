@@ -459,3 +459,115 @@ func TestPoolEnqueueSetsMeta(t *testing.T) {
 		t.Fatalf("published meta = %s, want %s", published.Meta, meta)
 	}
 }
+
+// TestPoolCancelRunningUnblocksQueued verifies that when a running task is
+// cancelled, the next queued task starts running (FIFO).
+func TestPoolCancelRunningUnblocksQueued(t *testing.T) {
+	store := NewStore()
+	hub := NewHub()
+	pool := NewPool(store, hub, 2, testLogger(), "test-instance")
+	defer pool.Close(context.Background())
+
+	// Release channels for the first two tasks.
+	release1 := make(chan struct{})
+	release2 := make(chan struct{})
+
+	var runningCount int32
+	var maxRunning int32
+	var order []string
+	var orderMu sync.Mutex
+
+	runner := func(id string, releaseCh chan struct{}) Runner {
+		return func(ctx context.Context, prog *Progression) error {
+			c := atomic.AddInt32(&runningCount, 1)
+			for {
+				m := atomic.LoadInt32(&maxRunning)
+				if c > m && !atomic.CompareAndSwapInt32(&maxRunning, m, c) {
+					continue
+				}
+				break
+			}
+			orderMu.Lock()
+			order = append(order, id+"-start")
+			orderMu.Unlock()
+
+			select {
+			case <-ctx.Done():
+				orderMu.Lock()
+				order = append(order, id+"-cancelled")
+				orderMu.Unlock()
+				atomic.AddInt32(&runningCount, -1)
+				return ctx.Err()
+			case <-releaseCh:
+				orderMu.Lock()
+				order = append(order, id+"-finished")
+				orderMu.Unlock()
+				atomic.AddInt32(&runningCount, -1)
+				return nil
+			}
+		}
+	}
+
+	// Submit 2 tasks - they should both start running (capacity = 2).
+	t1, _ := pool.Enqueue("t", nil, runner("t1", release1))
+	t2, _ := pool.Enqueue("t", nil, runner("t2", release2))
+
+	waitFor(t, func() bool { return pool.RunningCount() == 2 })
+	waitFor(t, func() bool { return atomic.LoadInt32(&runningCount) == 2 })
+
+	// Submit 3rd task - it should be queued.
+	t3, _ := pool.Enqueue("t", nil, runner("t3", make(chan struct{})))
+	waitFor(t, func() bool { return pool.QueuedCount() == 1 })
+	if got := store.Get(t3.ID).Status; got != StatusQueued {
+		t.Fatalf("t3 status = %q, want queued", got)
+	}
+
+	// Cancel t1 (one of the running tasks).
+	if err := pool.Cancel(t1.ID); err != nil {
+		t.Fatalf("Cancel t1: %v", err)
+	}
+	waitFor(t, func() bool { return store.Get(t1.ID).Status == StatusCancelled })
+
+	// t3 should now be running (moved from queued to running).
+	waitFor(t, func() bool {
+		st := store.Get(t3.ID)
+		return st != nil && st.Status == StatusRunning
+	})
+	if got := pool.RunningCount(); got != 2 {
+		t.Fatalf("running count = %d, want 2 (t2 + t3)", got)
+	}
+	if got := pool.QueuedCount(); got != 0 {
+		t.Fatalf("queued count = %d, want 0", got)
+	}
+
+	// Let t2 and t3 finish.
+	close(release2)
+	// t3's runner has its own release channel (not closed), so we need to
+	// check that t2 finished and t3 is still running.
+	waitFor(t, func() bool { return store.Get(t2.ID).Status == StatusFinished })
+
+	// Clean up: cancel t3 to finish the test.
+	pool.Cancel(t3.ID)
+	waitFor(t, func() bool { return store.Get(t3.ID).Status == StatusCancelled })
+
+	// Verify execution order: t1-start, t2-start, t1-cancelled, t3-start, t2-finished
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	// Check that t3 started after t1 was cancelled
+	foundT1Cancelled := false
+	foundT3Start := false
+	for _, o := range order {
+		if o == "t1-cancelled" {
+			foundT1Cancelled = true
+		}
+		if o == "t3-start" {
+			foundT3Start = true
+			if !foundT1Cancelled {
+				t.Fatalf("t3 started before t1 was cancelled; order = %v", order)
+			}
+		}
+	}
+	if !foundT3Start {
+		t.Fatalf("t3 never started; order = %v", order)
+	}
+}

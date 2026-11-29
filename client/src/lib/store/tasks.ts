@@ -581,8 +581,22 @@ function handleMessage(message: string) {
   let isNewTask = false;
   let prevStatus: Task['status'] | undefined;
   tasksMap.update((map) => {
-    prevStatus = map[task.id]?.status;
-    isNewTask = !map[task.id];
+    const existing = map[task.id];
+    prevStatus = existing?.status;
+    isNewTask = !existing;
+    
+    // Never allow a task to revert from a terminal state back to running/queued.
+    // This can happen due to SSE event reordering (task channel vs event channel).
+    if (existing && (existing.status === 'finished' || existing.status === 'failed' || existing.status === 'cancelled')) {
+      if (task.status === 'running' || task.status === 'queued') {
+        // Keep the terminal status; only update other fields (meta, bytes, error)
+        return {
+          ...map,
+          [task.id]: { ...existing, ...task, status: existing.status }
+        };
+      }
+    }
+    
     return { ...map, [task.id]: task };
   });
   

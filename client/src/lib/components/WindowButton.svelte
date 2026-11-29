@@ -4,6 +4,7 @@
   let { window: win, active }: { window: AppWindow; active: boolean } = $props();
   let label = $derived(displayName(win));
   let isRoot = $derived(win.path === win.rootPath);
+  let isPreview = $derived(win.type === 'preview');
 </script>
 
 <button
@@ -14,7 +15,15 @@
   onclick={() => (win.minimized ? toggleMinimize(win.id) : focusWindow(win.id))}
 >
   <span class="icon" aria-hidden="true">
-    <img src="/filetoaster-directory.svg" alt="" class="icon-img" />
+    {#if isPreview}
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <path d="M21 15l-5-5L5 21" />
+      </svg>
+    {:else}
+      <img src="/filetoaster-directory.svg" alt="" class="icon-img" />
+    {/if}
   </span>
   <span class="indicator" aria-hidden="true"></span>
   <span class="name">{label}</span>

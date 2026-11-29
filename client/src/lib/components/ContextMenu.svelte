@@ -1,22 +1,28 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
-  import { isArchiveFile } from '$lib/fs/archive';
+import { onDestroy, onMount } from 'svelte';
+import { isArchiveFile } from '$lib/fs/archive';
 
-  type MenuKind = 'empty' | 'file' | 'folder' | 'multi';
+type MenuKind = 'empty' | 'file' | 'folder' | 'multi';
 
-  interface MenuItem {
-    type: 'item';
-    id: string;
-    label: string;
-    action: string;
-    svg: string;
-    enabled: boolean;
-    submenu?: MenuItem[];
-  }
+interface MenuItem {
+  type: 'item';
+  id: string;
+  label: string;
+  action: string;
+  svg: string;
+  enabled: boolean;
+  submenu?: MenuItem[];
+}
 
-  interface MenuSeparator {
-    type: 'sep';
-  }
+interface MenuSeparator {
+  type: 'sep';
+}
+
+// Check if a file is an image by extension
+function isImageFile(name: string): boolean {
+  const ext = name.toLowerCase().split('.').pop();
+  return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl'].includes(ext ?? '');
+}
 
   let {
     open = false,
@@ -129,11 +135,14 @@
   const canPasteHere = $derived(canPaste && (kind === 'empty' || kind === 'folder'));
   const canOpen = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
   const canOpenInNewWindow = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
+  const canOpenImage = $derived(single !== null && single.type === 'file' && isImageFile(single.name));
   const canGoUpHere = $derived(kind === 'empty' && canGoUp);
   const canTruncate = $derived(selection.length > 0 && selection.every((s) => s.type === 'file'));
   // "Open containing directory" is only meaningful for a search result, where
   // the shown item lives in a folder other than the one the window has open.
   const canOpenContainingDir = $derived(kind !== 'empty' && searchActive && selection.length > 0);
+  // Preview is enabled for a single selected image file
+  const canPreview = $derived(single !== null && single.type === 'file' && isImageFile(single.name));
 
   // Reload only for empty context menu
   const canReload = $derived(kind === 'empty');
@@ -181,11 +190,14 @@
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 3h18v18H3z" /><path d="M7 7l3 3 7-7" /></svg>';
   const TRUNCATE =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M21 12H3" /><path d="M18 6v12" /><path d="M6 6v12" /></svg>';
+  const PREVIEW =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" /></svg>';
   const SUBMENU_ARROW =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>';
 
   const allItems = $derived<Array<MenuItem | MenuSeparator>>([
     { type: 'item', id: 'open-containing-directory', label: 'Open containing directory', action: 'open-containing-directory', svg: OPEN, enabled: canOpenContainingDir },
+    { type: 'item', id: 'open-image', label: 'Open', action: 'open-image', svg: OPEN, enabled: canOpenImage },
     { type: 'sep' },
     { type: 'item', id: 'open', label: 'Open', action: 'open', svg: OPEN, enabled: canOpen },
     { type: 'item', id: 'open-new-window', label: 'Open in new window', action: 'open-new-window', svg: OPEN_NEW_WINDOW, enabled: canOpenInNewWindow },
@@ -203,6 +215,7 @@
     { type: 'sep' },
     { type: 'item', id: 'compress', label: 'Compress', action: 'compress', svg: COMPRESS, enabled: canCompress },
     { type: 'item', id: 'download', label: 'Download', action: 'download', svg: DOWNLOAD, enabled: canDownload },
+    { type: 'item', id: 'preview', label: 'Preview', action: 'preview', svg: PREVIEW, enabled: canPreview },
     { type: 'item', id: 'decompress',
       label: 'Extract',
       action: 'decompress',
