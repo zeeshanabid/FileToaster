@@ -29,7 +29,7 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcut[] = [
   { modifiers: ['CTRL', 'ALT'], key: '↑', description: 'Go up one directory' },
   { modifiers: [], key: '↑ / ↓', description: 'Select the previous or next item' },
   { modifiers: ['SHIFT'], key: '↑ / ↓', description: 'Extend the selection up or down' },
-  { modifiers: [], key: 'ENTER', description: 'Open the selected directory' },
+  { modifiers: [], key: 'ENTER', description: 'Open the selected directory or preview file' },
   { modifiers: [], key: '?', description: 'Show this keyboard shortcut help' },
   { modifiers: [], key: 'ESC', description: 'Close this keyboard shortcut help' }
 ];

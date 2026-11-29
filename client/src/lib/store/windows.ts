@@ -1,7 +1,7 @@
 import { writable, get, type Writable } from 'svelte/store';
 import { basename, isWithin } from '$lib/fs/paths';
 
-export type WindowType = 'file' | 'preview';
+export type WindowType = 'file' | 'preview' | 'text-preview';
 
 export interface AppWindow {
   id: string;
@@ -39,8 +39,8 @@ let windowIdCounter = 0;
 // Both the title bar and the taskbar derive from this so they stay in sync as
 // the user navigates (navigation updates `path` in the store).
 export function displayName(win: AppWindow): string {
-  if (win.type === 'preview') {
-    return win.name; // For preview windows, name is the image filename
+  if (win.type === 'preview' || win.type === 'text-preview') {
+    return win.name; // For preview windows, name is the file name
   }
   return win.path === win.rootPath ? win.name : basename(win.path);
 }
@@ -120,6 +120,50 @@ export function getOrCreatePreviewWindow(parentWindowId: string, imageName: stri
 export function getPreviewWindowForParent(parentWindowId: string): string | null {
   const list = get(windows);
   const preview = list.find(w => w.type === 'preview' && w.parentWindowId === parentWindowId);
+  return preview?.id ?? null;
+}
+
+// Find or create a text preview window for a parent file window.
+// Returns the text preview window ID.
+export function getOrCreateTextPreviewWindow(parentWindowId: string, fileName: string, filePath: string, rootPath: string): string {
+  let previewId: string | null = null;
+  windows.update((list) => {
+    // Look for existing text preview window for this parent
+    const existing = list.find(w => w.type === 'text-preview' && w.parentWindowId === parentWindowId);
+    if (existing) {
+      previewId = existing.id;
+      // Update the preview window with new file info and bring to front
+      nextZ += 1;
+      return list.map(w => w.id === existing.id ? { ...w, name: fileName, previewPath: filePath, zIndex: nextZ, minimized: false } : w);
+    }
+    // Create new text preview window
+    nextZ += 1;
+    const offset = (list.length % 6) * 28;
+    const preview: AppWindow = {
+      id: generateWindowId(rootPath),
+      type: 'text-preview',
+      name: fileName,
+      rootPath,
+      path: rootPath, // Preview windows don't navigate, so path stays at root
+      x: 90 + offset,
+      y: 70 + offset,
+      width: 700,
+      height: 500,
+      zIndex: nextZ,
+      minimized: false,
+      previewPath: filePath,
+      parentWindowId
+    };
+    previewId = preview.id;
+    return [...list, preview];
+  });
+  return previewId!;
+}
+
+// Get the text preview window ID for a parent file window, if it exists.
+export function getTextPreviewWindowForParent(parentWindowId: string): string | null {
+  const list = get(windows);
+  const preview = list.find(w => w.type === 'text-preview' && w.parentWindowId === parentWindowId);
   return preview?.id ?? null;
 }
 
