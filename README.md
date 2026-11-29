@@ -61,6 +61,9 @@ FileToaster is a modern, self-hosted file manager built for homelabs and persona
 | **Keyboard Shortcuts** | Full keyboard navigation (arrows, modifiers) plus shortcuts for all actions (`?` to show overlay). |
 | **Context Menus** | Right-click anywhere for contextual actions — folder, file, multi-selection, and empty space each get relevant menus. |
 | **Information Panel** | Get detailed metadata (recursive size, file/dir counts, permissions, timestamps) for any selection. |
+| **File Search** | Recursive search with case-insensitive substring, extension, size, and created/modified date filters. Runs as a tracked async task streaming results. |
+| **Image Preview** | Open images in a dedicated preview window. Opens on Enter or double-click from file windows and search results. |
+| **Text Preview** | Open text files (code, logs, configs, etc.) in a dedicated preview window. Opens on Enter or double-click from file windows and search results. |
 | **Self-Hosted Friendly** | Single binary, no database, config via YAML + env vars, runs as non-root, perfect for homelabs and containers. |
 
 ---
