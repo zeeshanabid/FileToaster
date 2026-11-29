@@ -2,7 +2,7 @@
 import { runningCount, queuedCount, activeCount, taskList, taskLabel, cancelTaskAction, combinedTaskList, combinedRunningCount, combinedQueuedCount, combinedActiveCount, taskPanelOpen, clearCompletedTasks } from '$lib/store/tasks';
 import { taskNotification } from '$lib/store/notifications';
 import { formatRate, formatSize } from '$lib/fs/format';
-import type { Task } from '$lib/fs/api';
+import type { Task, SearchMeta } from '$lib/fs/api';
 import { uploadManager } from '$lib/fs/upload';
 import { onMount, onDestroy } from 'svelte';
 import Portal from './Portal.svelte';
@@ -277,6 +277,16 @@ function statusLabel(status: Task['status']): string {
                 <div class="meta">
                   {#if task.bytes.filesTotal > 0}
                     <span class="files">{task.bytes.filesDone} / {task.bytes.filesTotal} files</span>
+                  {:else if task.bytes.filesDone > 0 && task.type !== 'search'}
+                    <span class="files">{task.bytes.filesDone} files scanned</span>
+                  {/if}
+                  {#if task.type === 'search' && task.meta}
+                    {#if (task.meta as any).scanned !== undefined}
+                      <span class="files">{(task.meta as any).scanned} files scanned</span>
+                    {/if}
+                    {#if (task.meta as SearchMeta).matches !== undefined}
+                      <span class="matches">{(task.meta as SearchMeta).matches} matches</span>
+                    {/if}
                   {/if}
                   {#if task.bytes.total > 0}
                     <span class="bytes">{formatSize(task.bytes.done)} / {formatSize(task.bytes.total)}</span>

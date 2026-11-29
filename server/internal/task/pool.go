@@ -201,6 +201,14 @@ func (p *Pool) execute(j job) {
 			p.hub.Publish(t)
 		}
 	})
+	// metaSink updates the task's Meta field and republishes the task.
+	prog.SetMetaSink(func(meta json.RawMessage) {
+		if t := p.store.Get(j.id); t != nil {
+			t.Meta = meta
+			p.store.Add(t)
+			p.hub.Publish(t)
+		}
+	})
 	// Non-task events (e.g. a streamed search match) are forwarded to the SSE
 	// hub scoped to this task's id so subscribers only see their own events.
 	prog.SetEventSink(func(name string, data []byte) {
@@ -228,7 +236,10 @@ func (p *Pool) execute(j job) {
 		p.store.SetStatus(j.id, StatusFailed, err.Error())
 		p.logger.Error("task failed", "id", j.id, "type", j.typ, "error", err.Error())
 	}
-	p.hub.Publish(p.store.Get(j.id))
+	// Terminal status must be delivered reliably so the task panel never
+	// gets stuck in "running". Use PublishTerminal which blocks until the
+	// send succeeds or the subscription closes.
+	p.hub.PublishTerminal(p.store.Get(j.id))
 }
 
 // Cancel asks a running task to stop (its runner's context is cancelled) or, if

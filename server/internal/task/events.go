@@ -163,6 +163,27 @@ func (h *Hub) Publish(t *Task) {
 	}
 }
 
+// PublishTerminal reliably delivers a terminal task status (finished/failed/
+// cancelled) to every interested subscription, blocking until the send succeeds
+// or the subscription closes. Unlike Publish, this will not drop the update.
+func (h *Hub) PublishTerminal(t *Task) {
+	h.mu.Lock()
+	targets := make([]*Subscription, 0, len(h.subs))
+	for _, s := range h.subs {
+		targets = append(targets, s)
+	}
+	h.mu.Unlock()
+
+	for _, s := range targets {
+		if s.ids != nil {
+			if _, ok := s.ids[t.ID]; !ok {
+				continue
+			}
+		}
+		s.publishTaskBlocking(t)
+	}
+}
+
 // publishTask makes one non-blocking attempt to deliver a task snapshot. The
 // closed check and the send are serialized with closeStreams via mu so a send
 // can never race a channel close.
@@ -177,6 +198,21 @@ func (s *Subscription) publishTask(t *Task) {
 	default:
 		// Slow consumer: drop this snapshot rather than block the pool. It is
 		// always superseded by a later progress tick or the terminal snapshot.
+	}
+}
+
+// publishTaskBlocking reliably delivers a task snapshot, blocking until the
+// send succeeds or the subscription closes. Used for terminal status updates
+// (finished/failed/cancelled) which must not be dropped.
+func (s *Subscription) publishTaskBlocking(t *Task) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
+	select {
+	case s.out <- t:
+	case <-s.done:
 	}
 }
 

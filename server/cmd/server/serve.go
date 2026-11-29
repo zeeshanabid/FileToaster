@@ -15,6 +15,7 @@ import (
 	"filetoaster/internal/config"
 	"filetoaster/internal/download"
 	"filetoaster/internal/fs"
+	"filetoaster/internal/preview"
 	"filetoaster/internal/protocol"
 	"filetoaster/internal/service"
 	"filetoaster/internal/upload"
@@ -95,6 +96,20 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 		serveDownloadToken(w, r, downloadCfg)
 	})))
 	downloadCleanup := startDownloadCleanup(downloadCfg.registry, downloadStaleAfter, downloadSweepInterval)
+
+	// Image preview (tokenized): POST /api/preview confines the selected image
+	// file to the allowed roots, issues a fixed-length token, and returns it;
+	// GET /preview/{token} streams the image. Both are authenticated like the fs
+	// endpoints, and the streaming URL carries only the token, so no client path
+	// can reach it (traversal is impossible). Tokens are reusable within their TTL.
+	previewCfg := newPreviewConfig(func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }, preview.NewRegistry())
+	mux.Handle("POST /api/preview", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		servePreview(w, r, previewCfg)
+	})))
+	mux.Handle("GET /preview/{token}", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		servePreviewToken(w, r, previewCfg)
+	})))
+	previewCleanup := startPreviewCleanup(previewCfg.registry, previewStaleAfter, previewSweepInterval)
 
 	// Task engine. The pool runs at most cfg.MaxParallelTasks tasks at once;
 	// overflow queues. Copy is the first operation; more register the same way.
@@ -194,6 +209,9 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	// Stop the download token sweep and wait for its final scan to finish.
 	downloadCleanup.cancel()
 	<-downloadCleanup.done
+	// Stop the preview token sweep and wait for its final scan to finish.
+	previewCleanup.cancel()
+	<-previewCleanup.done
 	// Stop the HTTP server once the task pool has drained (or been force-cancelled).
 	httpCtx, httpCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer httpCancel()
