@@ -221,12 +221,14 @@ func TestTasksListAndGet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	dstDir := filepath.Join(parent, "dst")
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	h := newCopyService(parent)
 
-	// Copy into a fresh (non-existent) destination inside the roots: the task
-	// runs and finishes, leaving the copy behind.
-	missingDest := filepath.Join(parent, "missing-dest")
-	rec := postCopy(h, copyReq([]string{filepath.Join(src, "a.txt")}, missingDest, ""))
+	// Copy into an existing destination inside the roots.
+	rec := postCopy(h, copyReq([]string{filepath.Join(src, "a.txt")}, dstDir, ""))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("submit status = %d, body = %s", rec.Code, rec.Body.String())
 	}
