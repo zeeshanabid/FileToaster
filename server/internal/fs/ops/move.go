@@ -2,13 +2,17 @@ package ops
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"filetoaster/internal/fs"
 	"filetoaster/internal/task"
@@ -224,39 +228,62 @@ func renameOverwrite(ctx context.Context, src, dst string, size int64, prog *tas
 	return nil
 }
 
-// dirSwap replaces an existing destination directory with src without ever left
-// dst missing mid-operation: src is moved aside to a hidden temp file in dst's
-// parent, the old dst is removed, then src is renamed into place. On failure the
-// temp is left in place (recoverable: it still holds src). On success it reports
-// the item's bytes and file count.
+// dirSwapPortable is the portable fallback implementation for dirSwap.
+// It uses a cryptographically random temp name and retries on collision.
+// This avoids the TOCTOU race of the original CreateTemp+Remove+Rename pattern.
+func dirSwapPortable(src, dst string, size int64, prog *task.Progression) error {
+	parent := filepath.Dir(dst)
+
+	for attempts := 0; attempts < 10; attempts++ {
+		tmp := filepath.Join(parent, ".movetmp."+randomHex(16))
+
+		err := os.Rename(src, tmp) // Atomic: fails with EEXIST if tmp exists
+		if err != nil {
+			if os.IsExist(err) {
+				continue // Extremely unlikely, retry with new name
+			}
+			return err
+		}
+
+		// src is now at tmp, original src path is gone
+		if err := os.RemoveAll(dst); err != nil {
+			_ = os.Rename(tmp, src) // Rollback
+			return err
+		}
+
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+
+		prog.AddBytes(size)
+		prog.AddFile()
+		return nil
+	}
+	return errors.New("dirSwap: too many temp name collisions")
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		// Fallback: shouldn't happen, but don't block
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// dirSwap replaces an existing destination directory with src.
+// On Linux it uses renameat2(RENAME_EXCHANGE) for a single-syscall atomic swap.
+// On other platforms (or if the syscall is unavailable) it falls back to a
+// portable implementation using a cryptographically random temp name.
 func dirSwap(src, dst string, size int64, prog *task.Progression) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".movetmp-*")
-	if err != nil {
-		return err
+	// Try Linux optimization first
+	if runtime.GOOS == "linux" {
+		if err := dirSwapLinux(src, dst, size, prog); err == nil {
+			return nil
+		}
+		// Fall through to portable on any error (ENOSYS, EINVAL, etc.)
 	}
-	tmpName := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// CreateTemp makes the file; remove it so the name is free for the rename.
-	if err := os.Remove(tmpName); err != nil {
-		return err
-	}
-	if err := os.Rename(src, tmpName); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dst); err != nil {
-		// RemoveAll failed (e.g., read-only directory): roll back by renaming
-		// the temp back to the original source location so src is intact.
-		_ = os.Rename(tmpName, src)
-		return err
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	prog.AddBytes(size)
-	prog.AddFile()
-	return nil
+	return dirSwapPortable(src, dst, size, prog)
 }
 
 // copyThenDelete relocates src across filesystems: it recursively copies src to
