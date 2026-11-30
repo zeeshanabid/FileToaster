@@ -380,12 +380,9 @@ func copyFileBytes(ctx context.Context, src, dst string, info os.FileInfo, prog 
 }
 
 // sameDevice reports whether a and b live on the same filesystem.
-// It uses a cross-platform approach: attempt to create a hard link between
-// the two directories. If it succeeds, they're on the same filesystem.
-// If it fails with EXDEV (cross-device link), they're on different filesystems.
-// Falls back to assuming different devices on error.
+// It compares the device ID (st_dev) from stat(2) on Unix systems.
+// Falls back to assuming different devices on error or non-Unix platforms.
 func sameDevice(a, b string) (bool, error) {
-	// Ensure both paths exist and are directories
 	ai, aerr := os.Lstat(a)
 	if aerr != nil {
 		return false, aerr
@@ -401,33 +398,15 @@ func sameDevice(a, b string) (bool, error) {
 		b = filepath.Dir(b)
 	}
 
-	// Create a temp file in a
-	tmp, err := os.CreateTemp(a, ".samedevice-*")
-	if err != nil {
-		return false, err
-	}
-	tmpName := tmp.Name()
-	tmp.Close()
-
-	// Try to hard link it into b
-	linkName := filepath.Join(b, filepath.Base(tmpName))
-	err = os.Link(tmpName, linkName)
-	if err == nil {
-		// Success: same filesystem
-		os.Remove(linkName)
-		os.Remove(tmpName)
-		return true, nil
-	}
-
-	// Check if it's a cross-device error
-	if errors.Is(err, os.ErrInvalid) || errors.Is(err, syscall.EXDEV) {
-		os.Remove(tmpName)
+	sa, ok := ai.Sys().(*syscall.Stat_t)
+	if !ok {
 		return false, nil
 	}
-
-	// Other error: clean up and return error
-	os.Remove(tmpName)
-	return false, err
+	sb, ok := bi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, nil
+	}
+	return sa.Dev == sb.Dev, nil
 }
 
 // moveError aggregates every per-item failure of MoveRun so the task reports all
