@@ -247,21 +247,30 @@ func numberedCopyName(base string, n int) string {
 // renamed rather than overwritten (Resolve already picks unique names for every
 // item), so no copy overwrites an existing file or directory. It returns a
 // context error when cancelled mid-copy.
+//
+// A fast background count provides the total for the progress bar without
+// blocking the copy. The count uses a lightweight walk (no per-file stat) so
+// it completes quickly even on large trees. Copy starts immediately; when the
+// count finishes, the total is updated and the UI switches from indeterminate
+// to a real percentage bar.
 func Run(ctx context.Context, plan *Plan, prog *task.Progression, cfg *CopyConfig) error {
 	if len(plan.Items) == 0 {
 		return errors.New("no items to copy")
 	}
-	var totalBytes int64
-	var files int
-	for _, it := range plan.Items {
-		size, f, err := statTarget(it.Src)
-		if err != nil {
-			return err
+
+	// Start a fast background count to provide progress totals.
+	countDone := make(chan struct{})
+	go func() {
+		var totalFiles int
+		for _, it := range plan.Items {
+			f, err := countTarget(it.Src)
+			if err == nil {
+				totalFiles += f
+			}
 		}
-		totalBytes += size
-		files += f
-	}
-	prog.SetTotal(totalBytes, files)
+		prog.SetTotal(0, totalFiles) // byte total unknown; file total known
+		close(countDone)
+	}()
 
 	for _, it := range plan.Items {
 		if ctx.Err() != nil {
@@ -271,12 +280,45 @@ func Run(ctx context.Context, plan *Plan, prog *task.Progression, cfg *CopyConfi
 			return err
 		}
 	}
+
+	// Wait for count to finish (it's fast; copy is usually slower).
+	<-countDone
 	return nil
+}
+
+// countTarget returns the file count of path, recursing into directories.
+// It uses a fast walk (no per-file stat) so it completes quickly even on large
+// trees. Byte sizes are not counted; the progress bar will show file progress
+// with an indeterminate byte bar until copy completes.
+func countTarget(path string) (files int, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.IsDir() {
+		return 1, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return 0, err
+	}
+	for _, de := range entries {
+		if de.IsDir() {
+			f, err := countTarget(filepath.Join(path, de.Name()))
+			if err != nil {
+				return 0, err
+			}
+			files += f
+		} else {
+			files++
+		}
+	}
+	return files, nil
 }
 
 // statTarget returns the on-disk byte size and file count of path, recursing into
 // directories. It is the upfront measurement that lets the progress bar show a
-// real total.
+// real total. Kept for other operations (move, compress) that need byte totals.
 func statTarget(path string) (bytes int64, files int, err error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -349,23 +391,17 @@ func collectDirs(src string) ([]string, error) {
 // copyDir recursively copies dir into dst, recreating the directory structure
 // and copying every regular file with progress reporting. dst is already a
 // unique path chosen by Resolve, so no child is ever overwritten.
-// Directory creation is done upfront in a single MkdirAll pass (O(dirs) syscalls)
-// instead of per-file (O(files) syscalls).
+// Directory creation is done lazily during traversal (O(dirs) syscalls spread
+// across the walk) instead of a separate upfront walk.
 func copyDir(ctx context.Context, src, dst string, prog *task.Progression, cfg *CopyConfig) error {
 	info, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
 
-	dirs, err := collectDirs(src)
-	if err != nil {
+	// Create the destination directory for this level.
+	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
 		return err
-	}
-	for _, rel := range dirs {
-		dstDir := filepath.Join(dst, rel)
-		if err := os.MkdirAll(dstDir, info.Mode().Perm()); err != nil {
-			return err
-		}
 	}
 
 	entries, err := os.ReadDir(src)
