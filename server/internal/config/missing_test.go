@@ -110,6 +110,7 @@ finalize_buffer_size: 16
 download_buffer_size: 16
 debug: false
 cookie_secure: false
+session_ttl_hours: 720
 `
 	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)

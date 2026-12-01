@@ -35,9 +35,6 @@ const (
 	argon2KeyLen  = 32
 	argon2SaltLen = 16
 
-	// sessionTTL is how long an issued session cookie stays valid.
-	sessionTTL = 30 * 24 * time.Hour
-
 	// CookieName is the httpOnly cookie used for the session.
 	CookieName = "filetoaster_session"
 )
@@ -170,14 +167,14 @@ func Parse(secret, token string) (user string, exp time.Time, ok bool) {
 }
 
 // SessionCookie builds the httpOnly session cookie for a signed token.
-func SessionCookie(token string, secure bool) *http.Cookie {
+func SessionCookie(token string, secure bool, ttl time.Duration) *http.Cookie {
 	return &http.Cookie{
 		Name:     CookieName,
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(sessionTTL.Seconds()),
+		MaxAge:   int(ttl.Seconds()),
 		Secure:   secure,
 	}
 }

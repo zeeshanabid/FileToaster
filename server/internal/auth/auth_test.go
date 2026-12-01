@@ -19,7 +19,7 @@ func newTestGuard(t *testing.T) *Guard {
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	g, err := NewGuard("test-secret", DefaultUser, hash, false)
+	g, err := NewGuard("test-secret", DefaultUser, hash, false, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewGuard: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestVerifyPasswordRejectsMalformed(t *testing.T) {
 }
 
 func TestIssueParseRoundtrip(t *testing.T) {
-	exp := time.Now().Add(sessionTTL)
+	exp := time.Now().Add(30 * 24 * time.Hour)
 	token, err := Issue("secret", DefaultUser, exp)
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -149,7 +149,7 @@ func TestNewGuardRejectsBlank(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewGuard(tc.secret, tc.user, tc.adminHash, false)
+			_, err := NewGuard(tc.secret, tc.user, tc.adminHash, false, 30*24*time.Hour)
 			if !errors.Is(err, errBlankAdminPassword) {
 				t.Fatalf("NewGuard err = %v, want errBlankAdminPassword", err)
 			}
@@ -359,7 +359,7 @@ func newChangePasswordGuard(t *testing.T) (*Guard, *string) {
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	g, err := NewGuard("test-secret", DefaultUser, hash, false)
+	g, err := NewGuard("test-secret", DefaultUser, hash, false, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewGuard: %v", err)
 	}
@@ -459,7 +459,7 @@ func TestServeChangePasswordWithoutSaverStillUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := NewGuard("test-secret", DefaultUser, hash, false)
+	g, err := NewGuard("test-secret", DefaultUser, hash, false, 30*24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

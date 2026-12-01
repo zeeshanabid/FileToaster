@@ -46,7 +46,7 @@ func newTestGuard(t *testing.T) *auth.Guard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard, err := auth.NewGuard("test-secret-value", auth.DefaultUser, hash, false)
+	guard, err := auth.NewGuard("test-secret-value", auth.DefaultUser, hash, false, 30*24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
