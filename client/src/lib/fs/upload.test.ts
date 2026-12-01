@@ -963,3 +963,51 @@ describe('UploadManager.sendWithRetry retries', () => {
     expect(localStorage.getItem(uploadStoreKey(taskID as string))).not.toBeNull();
   });
 });
+
+describe('UploadManager IndexedDB quota errors', () => {
+  // quotaExceededBlobStore simulates an IndexedDB store that throws
+  // QuotaExceededError on save, mirroring a full browser quota.
+  class QuotaExceededBlobStore implements UploadBlobStore {
+    async save(_taskID: string, _files: ReadonlyArray<UploadFile>): Promise<void> {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    }
+    async load(_taskID: string): Promise<UploadFile[] | null> { return null; }
+    async remove(_taskID: string): Promise<void> {}
+  }
+
+  it('continues upload when blobStore.save throws QuotaExceededError', async () => {
+    const file = new File(['hello world'], 'test.txt');
+    const api = fakeUpload({ finalizeOnLast: true });
+    const store = new QuotaExceededBlobStore();
+    const mgr = new UploadManager(api, 8, 3, 0, DEFAULT_CHUNK_SIZE, store);
+
+    const taskID = await mgr.startUpload('/root/out', { files: [{ rel: 'test.txt', size: file.size, chunks: 1, blob: file }], dirs: [] }, DEFAULT_CHUNK_SIZE);
+    expect(taskID).toBe('sess-1');
+
+    // The upload should complete successfully despite the quota error during persistence.
+    await waitFor(mgr, taskID as string, 'finalizing');
+    expect(mgr.state(taskID as string)?.phase).toBe('finalizing');
+    expect(mgr.state(taskID as string)?.error).toBeNull();
+
+    // The file was uploaded (the quota error only affects persistence, not the upload itself).
+    expect(api.uploads).toHaveLength(1);
+  });
+
+  it('continues upload when blobStore.save throws generic error', async () => {
+    const file = new File(['hello world'], 'test.txt');
+    const api = fakeUpload({ finalizeOnLast: true });
+    const store = {
+      async save() { throw new Error('generic storage error'); },
+      async load() { return null; },
+      async remove() {}
+    } satisfies UploadBlobStore;
+    const mgr = new UploadManager(api, 8, 3, 0, DEFAULT_CHUNK_SIZE, store);
+
+    const taskID = await mgr.startUpload('/root/out', { files: [{ rel: 'test.txt', size: file.size, chunks: 1, blob: file }], dirs: [] }, DEFAULT_CHUNK_SIZE);
+
+    await waitFor(mgr, taskID as string, 'finalizing');
+    expect(mgr.state(taskID as string)?.phase).toBe('finalizing');
+    expect(mgr.state(taskID as string)?.error).toBeNull();
+    expect(api.uploads).toHaveLength(1);
+  });
+});
