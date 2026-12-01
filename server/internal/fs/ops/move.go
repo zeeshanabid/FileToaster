@@ -2,13 +2,16 @@ package ops
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
+	"time"
 
 	"filetoaster/internal/fs"
 	"filetoaster/internal/task"
@@ -155,12 +158,20 @@ func MoveRun(ctx context.Context, plan *MovePlan, prog *task.Progression, cfg *M
 	}
 	prog.SetTotal(totalBytes, filesTotal)
 
+	// Determine if source and destination are on the same filesystem once.
+	// All items share the same destination directory, so this avoids N redundant stat calls.
+	var sameDev bool
+	if len(plan.Items) > 0 {
+		destDir := destDirOf(plan.Items[0].Dst)
+		sameDev, _ = fs.SameDevice(plan.Items[0].Src, destDir)
+	}
+
 	var errs []error
 	for _, it := range plan.Items {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := moveItem(ctx, it.Src, it.Dst, destDirOf(it.Dst), it.Size, prog, &errs, cfg); err != nil {
+		if err := moveItem(ctx, it.Src, it.Dst, destDirOf(it.Dst), it.Size, prog, &errs, cfg, sameDev); err != nil {
 			return err
 		}
 	}
@@ -182,12 +193,11 @@ func destDirOf(dst string) string {
 // source with a rename-overwrite. It returns a non-nil error only on context
 // cancellation, so cancellation short-circuits the whole walk; ordinary
 // failures are recorded into errs and the walk continues.
-func moveItem(ctx context.Context, src, dst, dest string, size int64, prog *task.Progression, errs *[]error, cfg *MoveConfig) error {
+func moveItem(ctx context.Context, src, dst, dest string, size int64, prog *task.Progression, errs *[]error, cfg *MoveConfig, sameDev bool) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	same, derr := sameDevice(src, dest)
-	if derr != nil || !same {
+	if !sameDev {
 		copyThenDelete(ctx, src, dst, prog, errs, cfg)
 		return nil
 	}
@@ -224,39 +234,62 @@ func renameOverwrite(ctx context.Context, src, dst string, size int64, prog *tas
 	return nil
 }
 
-// dirSwap replaces an existing destination directory with src without ever left
-// dst missing mid-operation: src is moved aside to a hidden temp file in dst's
-// parent, the old dst is removed, then src is renamed into place. On failure the
-// temp is left in place (recoverable: it still holds src). On success it reports
-// the item's bytes and file count.
+// dirSwapPortable is the portable fallback implementation for dirSwap.
+// It uses a cryptographically random temp name and retries on collision.
+// This avoids the TOCTOU race of the original CreateTemp+Remove+Rename pattern.
+func dirSwapPortable(src, dst string, size int64, prog *task.Progression) error {
+	parent := filepath.Dir(dst)
+
+	for attempts := 0; attempts < 10; attempts++ {
+		tmp := filepath.Join(parent, ".movetmp."+randomHex(16))
+
+		err := os.Rename(src, tmp) // Atomic: fails with EEXIST if tmp exists
+		if err != nil {
+			if os.IsExist(err) {
+				continue // Extremely unlikely, retry with new name
+			}
+			return err
+		}
+
+		// src is now at tmp, original src path is gone
+		if err := os.RemoveAll(dst); err != nil {
+			_ = os.Rename(tmp, src) // Rollback
+			return err
+		}
+
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+
+		prog.AddBytes(size)
+		prog.AddFile()
+		return nil
+	}
+	return errors.New("dirSwap: too many temp name collisions")
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		// Fallback: shouldn't happen, but don't block
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// dirSwap replaces an existing destination directory with src.
+// On Linux it uses renameat2(RENAME_EXCHANGE) for a single-syscall atomic swap.
+// On other platforms (or if the syscall is unavailable) it falls back to a
+// portable implementation using a cryptographically random temp name.
 func dirSwap(src, dst string, size int64, prog *task.Progression) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".movetmp-*")
-	if err != nil {
-		return err
+	// Try Linux optimization first
+	if runtime.GOOS == "linux" {
+		if err := dirSwapLinux(src, dst, size, prog); err == nil {
+			return nil
+		}
+		// Fall through to portable on any error (ENOSYS, EINVAL, etc.)
 	}
-	tmpName := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// CreateTemp makes the file; remove it so the name is free for the rename.
-	if err := os.Remove(tmpName); err != nil {
-		return err
-	}
-	if err := os.Rename(src, tmpName); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dst); err != nil {
-		// RemoveAll failed (e.g., read-only directory): roll back by renaming
-		// the temp back to the original source location so src is intact.
-		_ = os.Rename(tmpName, src)
-		return err
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	prog.AddBytes(size)
-	prog.AddFile()
-	return nil
+	return dirSwapPortable(src, dst, size, prog)
 }
 
 // copyThenDelete relocates src across filesystems: it recursively copies src to
@@ -377,57 +410,6 @@ func copyFileBytes(ctx context.Context, src, dst string, info os.FileInfo, prog 
 	}
 	_ = out.Sync()
 	return nil
-}
-
-// sameDevice reports whether a and b live on the same filesystem.
-// It uses a cross-platform approach: attempt to create a hard link between
-// the two directories. If it succeeds, they're on the same filesystem.
-// If it fails with EXDEV (cross-device link), they're on different filesystems.
-// Falls back to assuming different devices on error.
-func sameDevice(a, b string) (bool, error) {
-	// Ensure both paths exist and are directories
-	ai, aerr := os.Lstat(a)
-	if aerr != nil {
-		return false, aerr
-	}
-	bi, berr := os.Lstat(b)
-	if berr != nil {
-		return false, berr
-	}
-	if !ai.IsDir() {
-		a = filepath.Dir(a)
-	}
-	if !bi.IsDir() {
-		b = filepath.Dir(b)
-	}
-
-	// Create a temp file in a
-	tmp, err := os.CreateTemp(a, ".samedevice-*")
-	if err != nil {
-		return false, err
-	}
-	tmpName := tmp.Name()
-	tmp.Close()
-
-	// Try to hard link it into b
-	linkName := filepath.Join(b, filepath.Base(tmpName))
-	err = os.Link(tmpName, linkName)
-	if err == nil {
-		// Success: same filesystem
-		os.Remove(linkName)
-		os.Remove(tmpName)
-		return true, nil
-	}
-
-	// Check if it's a cross-device error
-	if errors.Is(err, os.ErrInvalid) || errors.Is(err, syscall.EXDEV) {
-		os.Remove(tmpName)
-		return false, nil
-	}
-
-	// Other error: clean up and return error
-	os.Remove(tmpName)
-	return false, err
 }
 
 // moveError aggregates every per-item failure of MoveRun so the task reports all

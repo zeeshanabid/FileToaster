@@ -2,13 +2,11 @@ package upload
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"filetoaster/internal/fs"
 	"filetoaster/internal/task"
@@ -53,7 +51,7 @@ func DefaultFinalizeConfig() *FinalizeConfig {
 // later reclaims it). A ctx cancellation aborts mid-copy.
 func Finalize(ctx context.Context, stagingRoot, dest string, prog *task.Progression, cfg *FinalizeConfig) error {
 	// Check if we can use fast rename (same filesystem)
-	sameDev, _ := sameDevice(stagingRoot, dest)
+	sameDev, _ := fs.SameDevice(stagingRoot, dest)
 
 	// Collect all files and empty dirs to process
 	var files []string
@@ -162,57 +160,6 @@ func Finalize(ctx context.Context, stagingRoot, dest string, prog *task.Progress
 
 	// Remove empty staging directories
 	return removeEmptyDirs(stagingRoot)
-}
-
-// sameDevice reports whether a and b live on the same filesystem.
-// It uses a cross-platform approach: attempt to create a hard link between
-// the two directories. If it succeeds, they're on the same filesystem.
-// If it fails with EXDEV (cross-device link), they're on different filesystems.
-// Falls back to assuming different devices on error.
-func sameDevice(a, b string) (bool, error) {
-	// Ensure both paths exist and are directories
-	ai, aerr := os.Lstat(a)
-	if aerr != nil {
-		return false, aerr
-	}
-	bi, berr := os.Lstat(b)
-	if berr != nil {
-		return false, berr
-	}
-	if !ai.IsDir() {
-		a = filepath.Dir(a)
-	}
-	if !bi.IsDir() {
-		b = filepath.Dir(b)
-	}
-
-	// Create a temp file in a
-	tmp, err := os.CreateTemp(a, ".samedevice-*")
-	if err != nil {
-		return false, err
-	}
-	tmpName := tmp.Name()
-	tmp.Close()
-
-	// Try to hard link it into b
-	linkName := filepath.Join(b, filepath.Base(tmpName))
-	err = os.Link(tmpName, linkName)
-	if err == nil {
-		// Success: same filesystem
-		os.Remove(linkName)
-		os.Remove(tmpName)
-		return true, nil
-	}
-
-	// Check if it's a cross-device error
-	if errors.Is(err, os.ErrInvalid) || errors.Is(err, syscall.EXDEV) {
-		os.Remove(tmpName)
-		return false, nil
-	}
-
-	// Other error: clean up and return error
-	os.Remove(tmpName)
-	return false, err
 }
 
 // removeEmptyDirs removes empty directories from the bottom up.

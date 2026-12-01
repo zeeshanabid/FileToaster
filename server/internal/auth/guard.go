@@ -21,6 +21,11 @@ type Guard struct {
 	User string
 	// Hash is the Argon2id hash of the admin password used to verify logins.
 	Hash string
+	// CookieSecure sets the Secure flag on session cookies. When true the
+	// cookie is only sent over HTTPS.
+	CookieSecure bool
+	// SessionTTL is how long an issued session cookie stays valid.
+	SessionTTL time.Duration
 	// ConfigSaver persists a freshly hashed admin password back to the config
 	// file for the change-password endpoint. When nil the server refuses to
 	// change the password, since there would be no durable place to store it.
@@ -31,11 +36,11 @@ type Guard struct {
 // empty password is rejected so a server can never start with a blank admin
 // password. It does not read environment variables; resolve those before calling
 // (see config, which prefers FILETOASTER_ADMIN_PASSWORD over the config file).
-func NewGuard(secret, adminUser, adminHash string) (*Guard, error) {
+func NewGuard(secret, adminUser, adminHash string, cookieSecure bool, sessionTTL time.Duration) (*Guard, error) {
 	if secret == "" || adminUser == "" || adminHash == "" {
 		return nil, errBlankAdminPassword
 	}
-	return &Guard{Secret: secret, User: adminUser, Hash: adminHash}, nil
+	return &Guard{Secret: secret, User: adminUser, Hash: adminHash, CookieSecure: cookieSecure, SessionTTL: sessionTTL}, nil
 }
 
 // Middleware requires a valid session cookie for every request that passes
@@ -94,13 +99,13 @@ func (g *Guard) ServeLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := Issue(g.Secret, g.User, time.Now().Add(sessionTTL))
+	token, err := Issue(g.Secret, g.User, time.Now().Add(g.SessionTTL))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "please try again later")
 		return
 	}
 
-	http.SetCookie(w, SessionCookie(token))
+	http.SetCookie(w, SessionCookie(token, g.CookieSecure, g.SessionTTL))
 	writeJSON(w, http.StatusOK, map[string]any{"username": g.User})
 }
 
@@ -113,6 +118,7 @@ func (g *Guard) ServeLogout(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
+		Secure:   g.CookieSecure,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"logged_out": true})
 }

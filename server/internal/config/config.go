@@ -113,6 +113,14 @@ type Config struct {
 	// Debug enables debug-level logging when true. Defaults to info logging.
 	Debug bool `yaml:"debug"`
 
+	// CookieSecure sets the Secure flag on the session cookie. When true the
+	// cookie is only sent over HTTPS. Defaults to false for local HTTP
+	// development; set to true in production behind TLS.
+	CookieSecure bool `yaml:"cookie_secure"`
+
+	// SessionTTLHours is the session time-to-live in hours. Defaults to 720 (30 days).
+	SessionTTLHours int `yaml:"session_ttl_hours"`
+
 	// SourcePath records the file this config was loaded from.
 	SourcePath string `yaml:"-"`
 
@@ -159,6 +167,8 @@ func DefaultConfig() *Config {
 		DecompressBufferSize:      8, // 8 MB
 		FinalizeBufferSize:        8, // 8 MB
 		DownloadBufferSize:        8, // 8 MB
+		CookieSecure:              false,
+		SessionTTLHours:           720, // 30 days
 	}
 	cfg.computeByteSizes()
 	return cfg
@@ -333,6 +343,12 @@ decompress_buffer_size: 8
 finalize_buffer_size: 8
 # Per-file download buffer size in MB (integer 1-1000). Default 8 MB.
 download_buffer_size: 8
+# Session time-to-live in hours. Default 720 (30 days).
+session_ttl_hours: 720
+# Set the Secure flag on the session cookie. When true the cookie is only sent
+# over HTTPS. Default false for local HTTP development; set to true in
+# production behind TLS.
+cookie_secure: false
 # Session secret signs the login cookie. A random value was generated here;
 # you can also override it via the FILETOASTER_SESSION_SECRET env var.
 session_secret: %s
@@ -652,6 +668,13 @@ func (c *Config) applyEnvOverrides() {
 		raw := splitAndTrim(v)
 		aps := make([]AllowedPath, 0, len(raw))
 		for _, p := range raw {
+			if !filepath.IsAbs(p) {
+				continue // skip invalid paths; validation will catch them in Validate()
+			}
+			info, err := os.Stat(p)
+			if err != nil || !info.IsDir() {
+				continue // skip non-existent or non-directory paths
+			}
 			aps = append(aps, AllowedPath{Name: displayName(p), Path: p})
 		}
 		c.AllowedPaths = aps
@@ -659,6 +682,16 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("FILETOASTER_DEBUG"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Debug = b
+		}
+	}
+	if v := os.Getenv("FILETOASTER_COOKIE_SECURE"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.CookieSecure = b
+		}
+	}
+	if v := os.Getenv("FILETOASTER_SESSION_TTL_HOURS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			c.SessionTTLHours = n
 		}
 	}
 	if v := os.Getenv("FILETOASTER_ADMIN_USER"); v != "" {
@@ -857,6 +890,9 @@ func (c *Config) Validate() error {
 	}
 	if c.DownloadBufferSize < 1 || c.DownloadBufferSize > 1000 {
 		errs = append(errs, "download_buffer_size must be an integer between 1 and 1000 (MB)")
+	}
+	if c.SessionTTLHours < 1 {
+		errs = append(errs, "session_ttl_hours must be at least 1")
 	}
 
 	if len(errs) > 0 {

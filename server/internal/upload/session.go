@@ -338,7 +338,7 @@ func (s *Session) FinalizeID() string {
 // the staging dir name suffix (hex never contains the "-" in dirPrefix, so the
 // sweep can recover the id by trimming the prefix).
 func newSessionID() (string, error) {
-	b := make([]byte, 12)
+	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}

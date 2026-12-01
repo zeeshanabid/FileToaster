@@ -592,6 +592,51 @@ func TestCopyThenDeleteOverwritesFile(t *testing.T) {
 	}
 }
 
+// TestCopyThenDeleteOverwritesExistingDir verifies that when the destination
+// already exists as a non-empty directory, it is removed before the source is
+// copied there (cross-device path). This exercises the RemoveAll(dst) branch in
+// copyThenDelete.
+func TestCopyThenDeleteOverwritesExistingDir(t *testing.T) {
+	parent := t.TempDir()
+	src := filepath.Join(parent, "src")
+	writeTreeAt(t, src, map[string]string{"new.txt": "new", "sub/inner.txt": "inner"})
+	dst := filepath.Join(parent, "dst")
+	// Pre-populate the destination directory with different content.
+	writeTreeAt(t, dst, map[string]string{"old.txt": "old", "other/data.txt": "data"})
+	prog := &task.Progression{}
+	var errs []error
+
+	if err := copyThenDelete(context.Background(), src, dst, prog, &errs, DefaultMoveConfig()); err != nil {
+		t.Fatalf("copyThenDelete: %v", err)
+	}
+
+	// Source removed.
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Errorf("src still exists: %v", err)
+	}
+	// Old destination content is gone.
+	if _, err := os.Stat(filepath.Join(dst, "old.txt")); !os.IsNotExist(err) {
+		t.Errorf("old.txt should be gone after overwrite: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "other", "data.txt")); !os.IsNotExist(err) {
+		t.Errorf("other/data.txt should be gone after overwrite: %v", err)
+	}
+	// Source content is now at destination.
+	if b, err := os.ReadFile(filepath.Join(dst, "new.txt")); err != nil || string(b) != "new" {
+		t.Errorf("dst/new.txt = %q, err %v, want new", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "sub", "inner.txt")); err != nil || string(b) != "inner" {
+		t.Errorf("dst/sub/inner.txt = %q, err %v, want inner", b, err)
+	}
+	if len(errs) != 0 {
+		t.Errorf("errs = %v, want none", errs)
+	}
+	snap := prog.Snapshot()
+	if snap.FilesDone != 1 {
+		t.Errorf("files done = %d, want 1", snap.FilesDone)
+	}
+}
+
 // TestCopyThenDeletePartialFailure verifies a mid-copy failure records the error
 // into errs, does not AddFile, and leaves the source intact.
 func TestCopyThenDeletePartialFailure(t *testing.T) {
@@ -627,7 +672,7 @@ func TestCopyThenDeletePartialFailure(t *testing.T) {
 	}
 }
 
-// --- sameDevice -------------------------------------------------------------
+// --- SameDevice -------------------------------------------------------------
 
 func TestSameDevice(t *testing.T) {
 	parent := t.TempDir()
@@ -638,14 +683,14 @@ func TestSameDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	same, err := sameDevice(a, b)
+	same, err := fs.SameDevice(a, b)
 	if err != nil {
-		t.Fatalf("sameDevice: %v", err)
+		t.Fatalf("SameDevice: %v", err)
 	}
 	if !same {
-		t.Errorf("sameDevice(%q, %q) = false, want true (same temp dir)", a, b)
+		t.Errorf("SameDevice(%q, %q) = false, want true (same temp dir)", a, b)
 	}
-	if _, err := sameDevice(filepath.Join(parent, "missing"), parent); err == nil {
-		t.Errorf("sameDevice(missing) = nil, want error")
+	if _, err := fs.SameDevice(filepath.Join(parent, "missing"), parent); err == nil {
+		t.Errorf("SameDevice(missing) = nil, want error")
 	}
 }
