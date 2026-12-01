@@ -169,6 +169,10 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	mux.Handle("POST /api/tasks/{id}/cancel", guard.Middleware(http.HandlerFunc(taskSrv.ServeCancel)))
 	mux.Handle("GET /api/events", guard.Middleware(http.HandlerFunc(taskSrv.ServeEvents)))
 
+	// robots.txt blocks every crawler from the site. It is served before the SPA
+	// catch-all (a more specific pattern wins, but this makes the intent explicit).
+	mux.HandleFunc("GET /robots.txt", serveRobots)
+
 	files := http.FileServer(http.FS(filetoaster.Assets))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		files.ServeHTTP(w, r)
