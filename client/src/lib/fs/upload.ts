@@ -909,22 +909,56 @@ const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
   // shared global pool (bounded at `this.concurrency`). It settles the session
   // as finalizing/done/failed.
   //
-  // Every missing chunk is enqueued up front (a chunk already present on resume
-  // is skipped); each chunk acquires the global slot only when one is free, so
-  // the number of simultaneous upload requests is capped across every file and
-  // session, never per file.
+  // Missing chunks are enqueued up front (a chunk already present on resume is
+  // skipped); they are then processed by a bounded worker pool so that at most
+  // `concurrency` chunk uploads are in flight at any time. This prevents OOM
+  // on large uploads where thousands of promises would otherwise be created
+  // before the first acquire() call.
   private async uploadAll(state: IngestState): Promise<void> {
-    const jobs: Array<Promise<void>> = [];
+    type ChunkJob = { fileIdx: number; slice: ChunkSlice; globalIndex: number };
+
+    const jobs: ChunkJob[] = [];
     for (let fileIdx = 0; fileIdx < state.files.length; fileIdx++) {
       const slices = chunkSlicesForFile(state.files[fileIdx].size, state.chunkSize);
       for (const slice of slices) {
         const globalIndex = globalChunkSpan(state.files, fileIdx).start + slice.index;
         if (state.present[globalIndex]) continue;
-        jobs.push(this.sendWithRetry(state, fileIdx, slice));
+        jobs.push({ fileIdx, slice, globalIndex });
       }
     }
-    await Promise.all(jobs);
-    this.checkCompleted(state);
+
+    if (jobs.length === 0) {
+      this.checkCompleted(state);
+      return;
+    }
+
+    const cap = this.concurrency < 1 ? 1 : this.concurrency;
+    let nextJobIdx = 0;
+    let failed = false;
+
+    const worker = async (): Promise<void> => {
+      while (nextJobIdx < jobs.length && !failed) {
+        const job = jobs[nextJobIdx++];
+        if (state.phase === 'cancelled') {
+          failed = true;
+          break;
+        }
+        if (state.present[job.globalIndex]) continue;
+        try {
+          await this.sendWithRetry(state, job.fileIdx, job.slice);
+        } catch {
+          failed = true;
+          break;
+        }
+      }
+    }
+
+    const workers = Array.from({ length: Math.min(cap, jobs.length) }, () => worker());
+    await Promise.all(workers);
+
+    if (!failed && state.phase !== 'cancelled') {
+      this.checkCompleted(state);
+    }
   }
 
   private async sendWithRetry(state: IngestState, fileIdx: number, slice: ChunkSlice): Promise<void> {
