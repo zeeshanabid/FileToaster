@@ -170,7 +170,7 @@ func Parse(secret, token string) (user string, exp time.Time, ok bool) {
 }
 
 // SessionCookie builds the httpOnly session cookie for a signed token.
-func SessionCookie(token string) *http.Cookie {
+func SessionCookie(token string, secure bool) *http.Cookie {
 	return &http.Cookie{
 		Name:     CookieName,
 		Value:    token,
@@ -178,9 +178,7 @@ func SessionCookie(token string) *http.Cookie {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(sessionTTL.Seconds()),
-		// Intentionally false: FileToaster runs over localhost HTTP. Serve behind
-		// TLS (set Secure: true) in any production deployment.
-		Secure: false,
+		Secure:   secure,
 	}
 }
 

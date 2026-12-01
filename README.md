@@ -187,6 +187,7 @@ The binary will be at `server/bin/server` (or `server/bin/filetoaster` in Docker
 | `decompress_buffer_size` | int | No | Decompress buffer size in MB (default 8, range 1-1000) |
 | `finalize_buffer_size` | int | No | Finalize (upload commit) buffer size in MB (default 8, range 1-1000) |
 | `download_buffer_size` | int | No | Download buffer size in MB (default 8, range 1-1000) |
+| `cookie_secure` | bool | No | Set Secure flag on session cookie; `true` for HTTPS production (default false) |
 | `session_secret` | string | **Yes** | HMAC secret for session cookies |
 | `admin_user` | string | No | Admin username (default `admin`) |
 | `admin_password_hash` | string | No | Argon2id hash (overridden by env) |
@@ -230,6 +231,11 @@ decompress_buffer_size: 8
 finalize_buffer_size: 8
 download_buffer_size: 8
 
+# Set Secure flag on session cookie. When true the cookie is only sent
+# over HTTPS. Default false for local HTTP development; set to true in
+# production behind TLS.
+cookie_secure: false
+
 session_secret: "change-me-in-production"
 admin_user: admin
 admin_password_hash: ""  # Set via FILETOASTER_ADMIN_PASSWORD env var
@@ -257,6 +263,7 @@ All config parameters (except `admin_password_hash`, `admin_user`) can be overri
 | `decompress_buffer_size` | `FILETOASTER_DECOMPRESS_BUFFER_SIZE` |
 | `finalize_buffer_size` | `FILETOASTER_FINALIZE_BUFFER_SIZE` |
 | `download_buffer_size` | `FILETOASTER_DOWNLOAD_BUFFER_SIZE` |
+| `cookie_secure` | `FILETOASTER_COOKIE_SECURE` |
 | `session_secret` | `FILETOASTER_SESSION_SECRET` |
 | `admin_user` | `FILETOASTER_ADMIN_USER` |
 | `allowed_paths` (comma-separated paths) | `FILETOASTER_ALLOWED_PATHS` |

@@ -109,6 +109,7 @@ decompress_buffer_size: 4
 finalize_buffer_size: 16
 download_buffer_size: 16
 debug: false
+cookie_secure: false
 `
 	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)

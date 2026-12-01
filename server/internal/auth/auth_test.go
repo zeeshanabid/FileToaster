@@ -19,7 +19,7 @@ func newTestGuard(t *testing.T) *Guard {
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	g, err := NewGuard("test-secret", DefaultUser, hash)
+	g, err := NewGuard("test-secret", DefaultUser, hash, false)
 	if err != nil {
 		t.Fatalf("NewGuard: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestNewGuardRejectsBlank(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewGuard(tc.secret, tc.user, tc.adminHash)
+			_, err := NewGuard(tc.secret, tc.user, tc.adminHash, false)
 			if !errors.Is(err, errBlankAdminPassword) {
 				t.Fatalf("NewGuard err = %v, want errBlankAdminPassword", err)
 			}
@@ -359,7 +359,7 @@ func newChangePasswordGuard(t *testing.T) (*Guard, *string) {
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	g, err := NewGuard("test-secret", DefaultUser, hash)
+	g, err := NewGuard("test-secret", DefaultUser, hash, false)
 	if err != nil {
 		t.Fatalf("NewGuard: %v", err)
 	}
@@ -459,7 +459,7 @@ func TestServeChangePasswordWithoutSaverStillUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := NewGuard("test-secret", DefaultUser, hash)
+	g, err := NewGuard("test-secret", DefaultUser, hash, false)
 	if err != nil {
 		t.Fatal(err)
 	}

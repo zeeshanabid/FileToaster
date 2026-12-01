@@ -53,7 +53,7 @@ func TestChangePasswordPersistsToConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	guard, err := auth.NewGuard("session-secret", auth.DefaultUser, adminHash)
+	guard, err := auth.NewGuard("session-secret", auth.DefaultUser, adminHash, false)
 	if err != nil {
 		t.Fatalf("NewGuard: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestChangePasswordPersistsToConfig(t *testing.T) {
 	}
 
 	// A guard rebuilt from the file accepts the rotated password as current.
-	guard2, err := auth.NewGuard("session-secret", auth.DefaultUser, onDisk.AdminPasswordHash)
+	guard2, err := auth.NewGuard("session-secret", auth.DefaultUser, onDisk.AdminPasswordHash, false)
 	if err != nil {
 		t.Fatalf("NewGuard: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestChangePasswordRejectsWrongCurrentEndToEnd(t *testing.T) {
 	writeTestConfig(t, path, root)
 
 	adminHash, _ := auth.HashPassword("current-admin")
-	guard, _ := auth.NewGuard("session-secret", auth.DefaultUser, adminHash)
+	guard, _ := auth.NewGuard("session-secret", auth.DefaultUser, adminHash, false)
 	guard.ConfigSaver = func(h string) error { return config.ChangeAdminPassword(path, h) }
 
 	rec := changePasswordReq(t, guard, "wrong", "rotated-123")

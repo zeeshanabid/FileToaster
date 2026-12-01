@@ -113,6 +113,11 @@ type Config struct {
 	// Debug enables debug-level logging when true. Defaults to info logging.
 	Debug bool `yaml:"debug"`
 
+	// CookieSecure sets the Secure flag on the session cookie. When true the
+	// cookie is only sent over HTTPS. Defaults to false for local HTTP
+	// development; set to true in production behind TLS.
+	CookieSecure bool `yaml:"cookie_secure"`
+
 	// SourcePath records the file this config was loaded from.
 	SourcePath string `yaml:"-"`
 
@@ -159,6 +164,7 @@ func DefaultConfig() *Config {
 		DecompressBufferSize:      8, // 8 MB
 		FinalizeBufferSize:        8, // 8 MB
 		DownloadBufferSize:        8, // 8 MB
+		CookieSecure:              false,
 	}
 	cfg.computeByteSizes()
 	return cfg
@@ -333,6 +339,10 @@ decompress_buffer_size: 8
 finalize_buffer_size: 8
 # Per-file download buffer size in MB (integer 1-1000). Default 8 MB.
 download_buffer_size: 8
+# Set the Secure flag on the session cookie. When true the cookie is only sent
+# over HTTPS. Default false for local HTTP development; set to true in
+# production behind TLS.
+cookie_secure: false
 # Session secret signs the login cookie. A random value was generated here;
 # you can also override it via the FILETOASTER_SESSION_SECRET env var.
 session_secret: %s
@@ -659,6 +669,11 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("FILETOASTER_DEBUG"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Debug = b
+		}
+	}
+	if v := os.Getenv("FILETOASTER_COOKIE_SECURE"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.CookieSecure = b
 		}
 	}
 	if v := os.Getenv("FILETOASTER_ADMIN_USER"); v != "" {
