@@ -704,7 +704,7 @@ const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
   // No chunks are re-sent until the user resumes. Sessions whose persisted phase
   // is finalizing/done are skipped: their work lives server-side and arrives via
   // the task stream.
-  loadPersisted(): void {
+  async loadPersisted(): Promise<void> {
     if (!browserAvailable()) return;
     let changed = false;
     for (let i = 0; i < localStorage.length; i++) {
@@ -738,9 +738,10 @@ const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
         lastBytesSent: 0
       };
       this.sessions.set(taskID, state);
-      // Restore the live file bytes in the background so a Refresh then Resume
-      // (or Play) is seamless when IndexedDB did persist them.
-      void this.ensureHydrated(state);
+      // Restore the live file bytes so a Refresh then Resume (or Play) is
+      // seamless when IndexedDB did persist them. Await hydration so callers
+      // can rely on state.files[i].blob being populated after loadPersisted.
+      await this.ensureHydrated(state);
       changed = true;
     }
     if (changed) this.notify();

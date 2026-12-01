@@ -425,7 +425,7 @@ describe('UploadManager.resume', () => {
     expect(api.uploads.map((u) => u.chunkIdx)).toEqual([1]);
   });
 
-  it('loadPersisted surfaces a remembered session as a paused, resumable task', () => {
+  it('loadPersisted surfaces a remembered session as a paused, resumable task', async () => {
     const api = fakeUpload();
     const mgr = new UploadManager(api, 8, 3, 0);
     localStorage.setItem(
@@ -442,7 +442,7 @@ describe('UploadManager.resume', () => {
       })
     );
 
-    mgr.loadPersisted();
+    await mgr.loadPersisted();
 
     const state = mgr.state('sess-9');
     expect(state).toBeDefined();
@@ -773,7 +773,7 @@ describe('UploadManager refresh resume', () => {
     // sharing only the persisted manifest (localStorage) and the blob store.
     const api2 = fakeUpload({ finalizeOnLast: true });
     const mgr2 = new UploadManager(api2, 1, 3, 0, DEFAULT_CHUNK_SIZE, store);
-    mgr2.loadPersisted();
+    await mgr2.loadPersisted();
     expect(mgr2.state(taskID)?.phase).toBe('cancelled');
 
     expect(await mgr2.resumeSession(taskID)).toBe(true);
@@ -842,7 +842,7 @@ describe('UploadManager refresh resume', () => {
     const store = new MemoryBlobStore();
     const api = fakeUpload({ finalizeOnLast: true });
     const mgr = new UploadManager(api, 1, 3, 0, DEFAULT_CHUNK_SIZE, store);
-    mgr.loadPersisted();
+    await mgr.loadPersisted();
     await vi.waitFor(() => expect(mgr.needsFiles('sess-lost')).toBe(true));
 
     // Resuming without bytes must not start a transfer that fails with
@@ -883,7 +883,7 @@ describe('UploadManager refresh resume', () => {
       DEFAULT_CHUNK_SIZE,
       new MemoryBlobStore()
     );
-    mgr.loadPersisted();
+    await mgr.loadPersisted();
     await vi.waitFor(() => expect(mgr.needsFiles('sess-mismatch')).toBe(true));
 
     expect(
