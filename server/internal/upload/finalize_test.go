@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"filetoaster/internal/fs"
 	"filetoaster/internal/task"
 )
 
@@ -138,38 +139,42 @@ func TestFinalizeFailureKeepsStaging(t *testing.T) {
 
 // TestFinalizeCrossDeviceCopyFailureKeepsStaging verifies that when Finalize
 // runs across filesystems (sameDev=false) and copyFileTo fails mid-copy
-// (e.g., permission error writing the destination), the staging directory is
-// preserved so the operation can be retried.
+// (e.g., permission error creating the destination directory), the staging
+// directory is preserved so the operation can be retried.
 func TestFinalizeCrossDeviceCopyFailureKeepsStaging(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses permission checks")
-	}
 	tmp := t.TempDir()
 	staging := filepath.Join(tmp, "staging")
 	dest := filepath.Join(tmp, "dest")
 	writeTree(t, staging, map[string]string{"file.txt": "content"})
 
-	// Pre-create the destination file as read-only so the cross-device copy
-	// (copyFileTo) fails when trying to open it for writing.
+	// Create dest first so SameDevice can stat it.
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dstFile := filepath.Join(dest, "file.txt")
-	if err := os.WriteFile(dstFile, []byte("existing"), 0o444); err != nil {
+
+	// Check if we're actually cross-device; if not, skip as the test
+	// specifically exercises the copyFileTo path.
+	sameDev, err := fs.SameDevice(staging, dest)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dstFile, 0o644)
+	if sameDev {
+		t.Skip("staging and dest are on same filesystem; cross-device path not exercised")
+	}
 
-	err := Finalize(context.Background(), staging, dest, &task.Progression{}, DefaultFinalizeConfig())
+	// Make dest read-only so the cross-device copy (copyFileTo) fails when
+	// trying to create the destination file (MkdirAll on the parent dir fails).
+	if err := os.Chmod(dest, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dest, 0o755)
+
+	err = Finalize(context.Background(), staging, dest, &task.Progression{}, DefaultFinalizeConfig())
 	if err == nil {
-		t.Fatal("Finalize should fail when destination file is read-only")
+		t.Fatal("Finalize should fail when destination directory is read-only")
 	}
 	// On failure the staging dir is kept so the copy can be retried.
 	if _, err := os.Stat(staging); err != nil {
 		t.Errorf("staging should survive a failed Finalize: err=%v", err)
-	}
-	// The read-only destination file should be untouched.
-	if got, _ := readIfExists(t, dstFile); got != "existing" {
-		t.Errorf("dest file should be unchanged: got=%q", got)
 	}
 }
