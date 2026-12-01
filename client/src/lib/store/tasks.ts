@@ -521,6 +521,13 @@ function connect() {
   const ctrl = new AbortController();
   controller = ctrl;
 
+  const IDLE_TIMEOUT_MS = 30_000;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => ctrl.abort(), IDLE_TIMEOUT_MS);
+  };
+
   fetch('/api/events', { credentials: 'include', signal: ctrl.signal })
     .then(async (res) => {
       if (!res.ok || !res.body) {
@@ -529,9 +536,11 @@ function connect() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      resetIdleTimer();
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        resetIdleTimer();
         buffer += decoder.decode(value, { stream: true });
         let sep: number;
         while ((sep = buffer.indexOf('\n\n')) !== -1) {
@@ -539,9 +548,11 @@ function connect() {
           buffer = buffer.slice(sep + 2);
         }
       }
+      if (idleTimer) clearTimeout(idleTimer);
       if (started) scheduleReconnect();
     })
     .catch((err) => {
+      if (idleTimer) clearTimeout(idleTimer);
       if (err?.name === 'AbortError') return;
       if (started) scheduleReconnect();
     });
