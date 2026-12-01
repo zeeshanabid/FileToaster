@@ -571,3 +571,42 @@ func TestPoolCancelRunningUnblocksQueued(t *testing.T) {
 		t.Fatalf("t3 never started; order = %v", order)
 	}
 }
+
+// TestPoolCancelQueuedNotYetInMap verifies cancel works for a task that is
+// queued but not yet in p.cancels (i.e., hasn't been picked up by dispatcher).
+func TestPoolCancelQueuedNotYetInMap(t *testing.T) {
+	store := NewStore()
+	hub := NewHub()
+	pool := NewPool(store, hub, 1, testLogger(), "test-instance")
+	defer pool.Close(context.Background())
+
+	release := make(chan struct{})
+	var ran int32
+	runner := func(ctx context.Context, prog *Progression) error {
+		atomic.AddInt32(&ran, 1)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return nil
+		}
+	}
+
+	// Enqueue two tasks: t1 will run, t2 will be queued
+	t1, _ := pool.Enqueue("t", nil, runner)
+	t2, _ := pool.Enqueue("t", nil, runner)
+
+	// Wait for t1 to be running (so t2 is definitely queued)
+	waitFor(t, func() bool { return store.Get(t1.ID).Status == StatusRunning })
+
+	// t2 is now queued but NOT in p.cancels (not started yet)
+	if err := pool.Cancel(t2.ID); err != nil {
+		t.Fatalf("Cancel queued task not in cancels map: %v", err)
+	}
+
+	waitFor(t, func() bool { return store.Get(t2.ID).Status == StatusCancelled })
+
+	// t1 should still run and finish
+	close(release)
+	waitFor(t, func() bool { return store.Get(t1.ID).Status == StatusFinished })
+}
