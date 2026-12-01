@@ -151,6 +151,8 @@ interface MenuSeparator {
   const canPreview = $derived(single !== null && single.type === 'file' && isImageFile(single.name));
   // Preview is enabled for a single selected text file
   const canPreviewText = $derived(single !== null && single.type === 'file' && isTextFile(single.name));
+  // Preview archive is enabled for a single selected archive file (zip/tar/tar.gz)
+  const canPreviewArchive = $derived(canDownload && single !== null && isArchiveFile(single.name));
 
   // Reload only for empty context menu
   const canReload = $derived(kind === 'empty');
@@ -202,10 +204,13 @@ interface MenuSeparator {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" /></svg>';
   const PREVIEW_TEXT =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" /></svg>';
+  const PREVIEW_ARCHIVE =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" /><line x1="12" y1="13" x2="12" y2="17" /><line x1="9.5" y1="15.5" x2="14.5" y2="15.5" /></svg>';
   const SUBMENU_ARROW =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>';
 
   const allItems = $derived<Array<MenuItem | MenuSeparator>>([
+    { type: 'item', id: 'preview-archive', label: 'Preview', action: 'preview-archive', svg: PREVIEW_ARCHIVE, enabled: canPreviewArchive },
     { type: 'item', id: 'open-containing-directory', label: 'Open containing directory', action: 'open-containing-directory', svg: OPEN, enabled: canOpenContainingDir },
     { type: 'item', id: 'open-image', label: 'Open', action: 'open-image', svg: OPEN, enabled: canOpenImage },
     { type: 'item', id: 'open-text', label: 'Open', action: 'open-text', svg: OPEN, enabled: canPreviewText },
@@ -428,8 +433,8 @@ interface MenuSeparator {
     cursor: pointer;
   }
   .item:not(:disabled):hover {
-    background: var(--surface-soft);
-    color: var(--text);
+    background: var(--accent);
+    color: white;
   }
   .item:disabled {
     opacity: 0.45;

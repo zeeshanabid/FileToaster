@@ -85,6 +85,11 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	mux.Handle("POST /api/fs/save", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveFsSave(w, r, fsCfg)
 	})))
+	// Archive info: returns details about an archive file (zip, tar, tar.gz)
+	// including root-level file/folder list, counts, and sizes.
+	mux.Handle("POST /api/fs/archive-info", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveFsArchiveInfo(w, r, fsCfg)
+	})))
 
 	// Single-file download (tokenized): POST /api/downloads confines the selected
 	// path to the allowed roots, issues a one-time fixed-length token, and returns

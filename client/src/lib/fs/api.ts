@@ -399,6 +399,35 @@ export interface TruncateResponse {
   taskID?: string;
 }
 
+// ArchiveEntry represents a single file or folder inside an archive
+export interface ArchiveEntry {
+  name: string;
+  size: number;
+  isDir: boolean;
+  modified: string;
+}
+
+// ArchiveInfo is the response from the archive info endpoint
+export interface ArchiveInfo {
+  path: string;
+  name: string;
+  format: string;
+  archiveSize: number;
+  estimatedSize: number;
+  rootFiles: number;
+  rootDirs: number;
+  totalFiles: number;
+  totalDirs: number;
+  entries: ArchiveEntry[];
+}
+
+// fetchArchiveInfo gets information about an archive file (zip, tar, tar.gz)
+// including the list of files and folders at the root level, counts, and sizes.
+export async function fetchArchiveInfo(path: string): Promise<ArchiveInfo> {
+  const res = await postJSON<ArchiveInfo>('/api/fs/archive-info', { path });
+  return res;
+}
+
 // --- Search ----------------------------------------------------------------
 // Search is a tracked task (POST /api/search) that walks a folder recursively
 // and streams each match over the SSE stream as a "search-result" event (see
