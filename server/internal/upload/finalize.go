@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"filetoaster/internal/fs"
 	"filetoaster/internal/task"
@@ -52,7 +51,7 @@ func DefaultFinalizeConfig() *FinalizeConfig {
 // later reclaims it). A ctx cancellation aborts mid-copy.
 func Finalize(ctx context.Context, stagingRoot, dest string, prog *task.Progression, cfg *FinalizeConfig) error {
 	// Check if we can use fast rename (same filesystem)
-	sameDev, _ := sameDevice(stagingRoot, dest)
+	sameDev, _ := fs.SameDevice(stagingRoot, dest)
 
 	// Collect all files and empty dirs to process
 	var files []string
@@ -161,36 +160,6 @@ func Finalize(ctx context.Context, stagingRoot, dest string, prog *task.Progress
 
 	// Remove empty staging directories
 	return removeEmptyDirs(stagingRoot)
-}
-
-// sameDevice reports whether a and b live on the same filesystem.
-// It compares the device ID (st_dev) from stat(2) on Unix systems.
-// Falls back to assuming different devices on error or non-Unix platforms.
-func sameDevice(a, b string) (bool, error) {
-	ai, aerr := os.Lstat(a)
-	if aerr != nil {
-		return false, aerr
-	}
-	bi, berr := os.Lstat(b)
-	if berr != nil {
-		return false, berr
-	}
-	if !ai.IsDir() {
-		a = filepath.Dir(a)
-	}
-	if !bi.IsDir() {
-		b = filepath.Dir(b)
-	}
-
-	sa, ok := ai.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false, nil
-	}
-	sb, ok := bi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false, nil
-	}
-	return sa.Dev == sb.Dev, nil
 }
 
 // removeEmptyDirs removes empty directories from the bottom up.

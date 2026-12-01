@@ -627,7 +627,7 @@ func TestCopyThenDeletePartialFailure(t *testing.T) {
 	}
 }
 
-// --- sameDevice -------------------------------------------------------------
+// --- SameDevice -------------------------------------------------------------
 
 func TestSameDevice(t *testing.T) {
 	parent := t.TempDir()
@@ -638,14 +638,14 @@ func TestSameDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	same, err := sameDevice(a, b)
+	same, err := fs.SameDevice(a, b)
 	if err != nil {
-		t.Fatalf("sameDevice: %v", err)
+		t.Fatalf("SameDevice: %v", err)
 	}
 	if !same {
-		t.Errorf("sameDevice(%q, %q) = false, want true (same temp dir)", a, b)
+		t.Errorf("SameDevice(%q, %q) = false, want true (same temp dir)", a, b)
 	}
-	if _, err := sameDevice(filepath.Join(parent, "missing"), parent); err == nil {
-		t.Errorf("sameDevice(missing) = nil, want error")
+	if _, err := fs.SameDevice(filepath.Join(parent, "missing"), parent); err == nil {
+		t.Errorf("SameDevice(missing) = nil, want error")
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"filetoaster/internal/fs"
@@ -159,12 +158,20 @@ func MoveRun(ctx context.Context, plan *MovePlan, prog *task.Progression, cfg *M
 	}
 	prog.SetTotal(totalBytes, filesTotal)
 
+	// Determine if source and destination are on the same filesystem once.
+	// All items share the same destination directory, so this avoids N redundant stat calls.
+	var sameDev bool
+	if len(plan.Items) > 0 {
+		destDir := destDirOf(plan.Items[0].Dst)
+		sameDev, _ = fs.SameDevice(plan.Items[0].Src, destDir)
+	}
+
 	var errs []error
 	for _, it := range plan.Items {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := moveItem(ctx, it.Src, it.Dst, destDirOf(it.Dst), it.Size, prog, &errs, cfg); err != nil {
+		if err := moveItem(ctx, it.Src, it.Dst, destDirOf(it.Dst), it.Size, prog, &errs, cfg, sameDev); err != nil {
 			return err
 		}
 	}
@@ -186,12 +193,11 @@ func destDirOf(dst string) string {
 // source with a rename-overwrite. It returns a non-nil error only on context
 // cancellation, so cancellation short-circuits the whole walk; ordinary
 // failures are recorded into errs and the walk continues.
-func moveItem(ctx context.Context, src, dst, dest string, size int64, prog *task.Progression, errs *[]error, cfg *MoveConfig) error {
+func moveItem(ctx context.Context, src, dst, dest string, size int64, prog *task.Progression, errs *[]error, cfg *MoveConfig, sameDev bool) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	same, derr := sameDevice(src, dest)
-	if derr != nil || !same {
+	if !sameDev {
 		copyThenDelete(ctx, src, dst, prog, errs, cfg)
 		return nil
 	}
@@ -404,36 +410,6 @@ func copyFileBytes(ctx context.Context, src, dst string, info os.FileInfo, prog 
 	}
 	_ = out.Sync()
 	return nil
-}
-
-// sameDevice reports whether a and b live on the same filesystem.
-// It compares the device ID (st_dev) from stat(2) on Unix systems.
-// Falls back to assuming different devices on error or non-Unix platforms.
-func sameDevice(a, b string) (bool, error) {
-	ai, aerr := os.Lstat(a)
-	if aerr != nil {
-		return false, aerr
-	}
-	bi, berr := os.Lstat(b)
-	if berr != nil {
-		return false, berr
-	}
-	if !ai.IsDir() {
-		a = filepath.Dir(a)
-	}
-	if !bi.IsDir() {
-		b = filepath.Dir(b)
-	}
-
-	sa, ok := ai.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false, nil
-	}
-	sb, ok := bi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false, nil
-	}
-	return sa.Dev == sb.Dev, nil
 }
 
 // moveError aggregates every per-item failure of MoveRun so the task reports all
