@@ -11,13 +11,19 @@ import (
 // hub publishes its snapshots to clients. It survives browser refreshes and is
 // cleared only by a server restart (the store is rebuilt on each startup).
 type Store struct {
-	mu    sync.RWMutex
-	tasks map[string]*Task
+	mu          sync.RWMutex
+	tasks       map[string]*Task
+	sorted      []*Task
+	sortedDirty bool
 }
 
 // NewStore returns an empty Store.
 func NewStore() *Store {
-	return &Store{tasks: make(map[string]*Task)}
+	return &Store{
+		tasks:       make(map[string]*Task),
+		sorted:      nil,
+		sortedDirty: true,
+	}
 }
 
 // Add inserts or replaces a task.
@@ -25,6 +31,7 @@ func (s *Store) Add(t *Task) {
 	s.mu.Lock()
 	t.Updated = time.Now().UTC()
 	s.tasks[t.ID] = t
+	s.sortedDirty = true
 	s.mu.Unlock()
 }
 
@@ -92,18 +99,36 @@ func (s *Store) SetMeta(id string, meta []byte) {
 // List returns every task sorted by creation time, oldest first.
 func (s *Store) List() []*Task {
 	s.mu.RLock()
-	out := make([]*Task, 0, len(s.tasks))
-	for _, t := range s.tasks {
-		out = append(out, copyTask(t))
+	if s.sortedDirty {
+		s.mu.RUnlock()
+		s.mu.Lock()
+		// Double-check after acquiring write lock
+		if s.sortedDirty {
+			s.rebuildSorted()
+		}
+		s.mu.Unlock()
+		s.mu.RLock()
+	}
+	out := make([]*Task, len(s.sorted))
+	for i, t := range s.sorted {
+		out[i] = copyTask(t)
 	}
 	s.mu.RUnlock()
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created.Equal(out[j].Created) {
-			return out[i].ID < out[j].ID
-		}
-		return out[i].Created.Before(out[j].Created)
-	})
 	return out
+}
+
+func (s *Store) rebuildSorted() {
+	s.sorted = make([]*Task, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		s.sorted = append(s.sorted, t)
+	}
+	sort.Slice(s.sorted, func(i, j int) bool {
+		if s.sorted[i].Created.Equal(s.sorted[j].Created) {
+			return s.sorted[i].ID < s.sorted[j].ID
+		}
+		return s.sorted[i].Created.Before(s.sorted[j].Created)
+	})
+	s.sortedDirty = false
 }
 
 // ClearTerminal removes every task in a terminal state (finished, failed or
@@ -122,6 +147,7 @@ func (s *Store) ClearTerminal() []string {
 		}
 	}
 	sort.Strings(removed)
+	s.sortedDirty = true
 	return removed
 }
 
