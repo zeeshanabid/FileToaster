@@ -33,6 +33,72 @@ import { appendSearchResult, completeSearch } from '$lib/store/search';
 // (oldest first) and the running / queued counts used by the taskbar badge.
 const tasksMap = writable<Record<string, Task>>({});
 
+type TaskStatus = Task['status'];
+
+interface TaskCounters {
+  running: number;
+  queued: number;
+  active: number;
+  finished: number;
+  failed: number;
+}
+
+function createTaskCounters(): TaskCounters {
+  return { running: 0, queued: 0, active: 0, finished: 0, failed: 0 };
+}
+
+const taskCounters = writable<TaskCounters>(createTaskCounters());
+
+// Subscribe to tasksMap changes to maintain counters incrementally
+// This handles both SSE deltas (handleMessage) and direct updates (tests, refresh, etc.)
+tasksMap.subscribe(($map) => {
+  taskCounters.update((counters) => {
+    const newCounters = createTaskCounters();
+    for (const task of Object.values($map)) {
+      incrementCounter(task.status, newCounters);
+    }
+    return newCounters;
+  });
+});
+
+function incrementCounter(status: TaskStatus, counters: TaskCounters): void {
+  switch (status) {
+    case 'running':
+      counters.running++;
+      counters.active++;
+      break;
+    case 'queued':
+      counters.queued++;
+      counters.active++;
+      break;
+    case 'finished':
+      counters.finished++;
+      break;
+    case 'failed':
+      counters.failed++;
+      break;
+  }
+}
+
+function decrementCounter(status: TaskStatus, counters: TaskCounters): void {
+  switch (status) {
+    case 'running':
+      counters.running--;
+      counters.active--;
+      break;
+    case 'queued':
+      counters.queued--;
+      counters.active--;
+      break;
+    case 'finished':
+      counters.finished--;
+      break;
+    case 'failed':
+      counters.failed--;
+      break;
+  }
+}
+
 // Ids removed by "Clear completed tasks". They are ignored if a delta or a late
 // snapshot arrives before the server-side clear lands, so a task the user just
 // cleared cannot flicker back into the panel during the same session. They are
@@ -66,7 +132,7 @@ function persistClearedTaskIDs(): void {
 }
 
 // Export for testing
-export { tasksMap, taskNotification, showTaskToast };
+export { tasksMap, taskCounters, taskNotification, showTaskToast };
 
 export type { Task } from '$lib/fs/api';
 
@@ -76,21 +142,12 @@ function toList(map: Record<string, Task>): Task[] {
 
 export const taskList: Readable<Task[]> = derived(tasksMap, ($map, set) => set(toList($map)));
 
-export const runningCount: Readable<number> = derived(taskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'running').length)
-);
-export const queuedCount: Readable<number> = derived(taskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'queued').length)
-);
-export const activeCount: Readable<number> = derived(taskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'running' || t.status === 'queued').length)
-);
-export const finishedCount: Readable<number> = derived(taskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'finished').length)
-);
-export const failedCount: Readable<number> = derived(taskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'failed').length)
-);
+// O(1) counter-based stores — updated incrementally in tasksMap.update() and refresh()
+export const runningCount: Readable<number> = derived(taskCounters, ($c, set) => set($c.running));
+export const queuedCount: Readable<number> = derived(taskCounters, ($c, set) => set($c.queued));
+export const activeCount: Readable<number> = derived(taskCounters, ($c, set) => set($c.active));
+export const finishedCount: Readable<number> = derived(taskCounters, ($c, set) => set($c.finished));
+export const failedCount: Readable<number> = derived(taskCounters, ($c, set) => set($c.failed));
 
 // Convert an upload staging session to Task-like objects for display in the
 // taskbar. A finalizing session produces no local task: the tracked server-side
@@ -191,9 +248,18 @@ export function uploadSessionVisible(state: IngestState): boolean {
 }
 
 // Reactive store for upload staging sessions (converted to Task-like objects)
-function createUploadStagingTasksStore(): Readable<Task[]> {
+function createUploadStagingTasksStore(): { tasks: Readable<Task[]>; counters: import('svelte/store').Writable<TaskCounters> } {
   const { subscribe, set } = writable<Task[]>([]);
+  const counters = writable<TaskCounters>(createTaskCounters());
   
+  function computeCounters(tasks: Task[]): TaskCounters {
+    const c = createTaskCounters();
+    for (const t of tasks) {
+      incrementCounter(t.status, c);
+    }
+    return c;
+  }
+
   const unsubscribe = uploadManager.subscribe(() => {
     const allTasks: Task[] = [];
     uploadManager.sessions.forEach((state) => {
@@ -202,6 +268,7 @@ function createUploadStagingTasksStore(): Readable<Task[]> {
       }
     });
     set(allTasks);
+    counters.set(computeCounters(allTasks));
   });
   
   // Initial population
@@ -212,14 +279,18 @@ function createUploadStagingTasksStore(): Readable<Task[]> {
     }
   });
   set(allTasks);
+  counters.set(computeCounters(allTasks));
   
   return {
-    subscribe,
+    tasks: { subscribe },
+    counters,
     // Cleanup on last unsubscribe (though in practice this lives for the app lifetime)
   };
 }
 
-export const uploadStagingTasks: Readable<Task[]> = createUploadStagingTasksStore();
+const uploadStagingStore = createUploadStagingTasksStore();
+export const uploadStagingTasks: Readable<Task[]> = uploadStagingStore.tasks;
+export const uploadStagingCounters = uploadStagingStore.counters;
 
 // Auto-open taskbar panel when new tasks start
 export const taskPanelOpen = writable(false);
@@ -235,15 +306,18 @@ export const combinedTaskList: Readable<Task[]> = derived(
   }
 );
 
-// Re-export combined counts
-export const combinedRunningCount: Readable<number> = derived(combinedTaskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'running').length)
+// O(1) combined counter stores — sum of SSE task counters + upload staging counters
+export const combinedRunningCount: Readable<number> = derived(
+  [taskCounters, uploadStagingCounters],
+  ([$taskC, $uploadC], set) => set($taskC.running + $uploadC.running)
 );
-export const combinedQueuedCount: Readable<number> = derived(combinedTaskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'queued').length)
+export const combinedQueuedCount: Readable<number> = derived(
+  [taskCounters, uploadStagingCounters],
+  ([$taskC, $uploadC], set) => set($taskC.queued + $uploadC.queued)
 );
-export const combinedActiveCount: Readable<number> = derived(combinedTaskList, ($list, set) =>
-  set($list.filter((t) => t.status === 'running' || t.status === 'queued').length)
+export const combinedActiveCount: Readable<number> = derived(
+  [taskCounters, uploadStagingCounters],
+  ([$taskC, $uploadC], set) => set($taskC.active + $uploadC.active)
 );
 
 // `clipboard` holds the paths the user has copied so a paste can reference them.
@@ -323,6 +397,7 @@ export function clearCompletedTasks() {
   // Clear SSE tasks (everything not still running/queued) and remember their ids
   // so a late SSE delta cannot put them back.
   const removedIDs: string[] = [];
+  const removedStatuses: TaskStatus[] = [];
   tasksMap.update((map) => {
     const newMap: Record<string, Task> = {};
     for (const [id, task] of Object.entries(map)) {
@@ -330,6 +405,7 @@ export function clearCompletedTasks() {
         newMap[id] = task;
       } else {
         removedIDs.push(id);
+        removedStatuses.push(task.status);
         if (task.type === 'upload') {
           // Match the terminal upload task back to its local staging session so
           // its localStorage bookmark is cleared too (clearByFinalizeID also
@@ -463,17 +539,20 @@ function refresh() {
   listTasks()
     .then((list) => {
       const map: Record<string, Task> = {};
+      const counters = createTaskCounters();
       for (const t of list) {
         // Ignore a terminal record the user cleared locally while the
         // server-side delete was in flight.
         if (clearedTaskIDs.has(t.id)) continue;
         map[t.id] = t;
+        incrementCounter(t.status, counters);
         // A snapshot (e.g. after a reconnect) can already contain a terminal
         // finalize task whose SSE delta was missed; clear the matching local
         // staging session so it cannot linger as a hidden/resumable upload.
         clearTerminalUploadSession(t);
       }
       tasksMap.set(map);
+      taskCounters.set(counters);
     })
     .catch(() => {
       // Transient: the reconnect loop will retry the snapshot on next refresh.
@@ -815,4 +894,5 @@ export function shutdownTasks() {
   }
   reconnectDelay = 2000;
   tasksMap.set({});
+  taskCounters.set(createTaskCounters());
 }
