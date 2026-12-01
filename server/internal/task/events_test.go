@@ -209,3 +209,38 @@ func TestHubPublishEventReleasedOnUnsubscribe(t *testing.T) {
 		t.Fatal("producer not released after the subscriber unsubscribed")
 	}
 }
+
+// TestHubPublishEventBackpressureBlocksProducer verifies that a slow subscriber
+// causes the producer to block when the event buffer is full, and that the
+// producer is released when the subscription's done channel is closed (i.e., the
+// subscriber disconnects). This tests the backpressure mechanism in publishEvent.
+func TestHubPublishEventBackpressureBlocksProducer(t *testing.T) {
+	h := NewHub()
+	sub := h.Subscribe(nil)
+
+	// The events buffer size is 256. We'll send many more events than the buffer
+	// holds, forcing the producer to block.
+	const totalEvents = 1000
+
+	returned := make(chan struct{})
+	go func() {
+		for i := 0; i < totalEvents; i++ {
+			h.PublishEvent(&Event{TaskID: "task-a", Name: "search-result", Data: []byte("x")})
+		}
+		close(returned)
+	}()
+
+	// Give the producer time to fill the buffer (256) and block on subsequent sends.
+	time.Sleep(100 * time.Millisecond)
+
+	// The producer should now be blocked on the full buffer.
+	// Close the subscription (which closes done) to release the producer.
+	h.Unsubscribe(sub)
+
+	// The producer goroutine should complete (released by done channel close).
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("producer not released after the subscriber unsubscribed")
+	}
+}

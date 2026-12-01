@@ -250,21 +250,20 @@ func (p *Pool) execute(j job) {
 // does not get a spurious 404. Only an id the pool has never seen is ErrNotFound.
 func (p *Pool) Cancel(id string) error {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if cancel, ok := p.cancels[id]; ok {
-		p.mu.Unlock()
 		cancel()
 		return nil
 	}
 	for i, j := range p.queued {
 		if j.id == id {
 			p.queued = append(p.queued[:i], p.queued[i+1:]...)
-			p.mu.Unlock()
 			p.store.SetStatus(id, StatusCancelled, "cancelled")
 			p.hub.Publish(p.store.Get(id))
 			return nil
 		}
 	}
-	p.mu.Unlock()
 	// Not in flight. If the task exists it has already reached a terminal state,
 	// so there is nothing left to cancel; report success rather than 404.
 	if t := p.store.Get(id); t != nil && t.Status.IsTerminal() {

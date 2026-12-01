@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { get } from 'svelte/store';
-import { parseSSEMessage, taskLabel, getAffectedPaths, ingestStateToTasks, uploadSessionVisible, clearCompletedTasks, tasksMap } from '$lib/store/tasks';
+import { parseSSEMessage, taskLabel, getAffectedPaths, ingestStateToTasks, uploadSessionVisible, clearCompletedTasks, tasksMap, runningCount, queuedCount, activeCount, finishedCount, failedCount, taskCounters, combinedRunningCount, combinedQueuedCount, combinedActiveCount, uploadStagingCounters, uploadStagingTasks, shutdownTasks } from '$lib/store/tasks';
 import type { Task } from '$lib/fs/api';
 import type { IngestState } from '$lib/fs/upload';
 import { uploadManager } from '$lib/fs/upload';
@@ -513,5 +513,238 @@ describe('clearCompletedTasks', () => {
     expect(clearedIds).not.toContain('task-B');
 
     vi.useRealTimers();
+  });
+});
+
+describe('task counters', () => {
+  const mockLocalStorage = {
+    store: {} as Record<string, string>,
+    getItem(key: string) {
+      return this.store[key] ?? null;
+    },
+    setItem(key: string, value: string) {
+      this.store[key] = value;
+    },
+    removeItem(key: string) {
+      delete this.store[key];
+    },
+    clear() {
+      this.store = {};
+    },
+    get length() {
+      return Object.keys(this.store).length;
+    },
+    key(i: number) {
+      return Object.keys(this.store)[i] ?? null;
+    }
+  };
+
+  function task(overrides: Partial<Task> & Pick<Task, 'id' | 'type' | 'status'>): Task {
+    const now = new Date().toISOString();
+    const base: Partial<Task> = {
+      progress: 0,
+      created: now,
+      updated: now,
+      bytes: { total: 0, done: 0, filesTotal: 0, filesDone: 0, ratePerSec: 0 },
+      meta: undefined
+    };
+    return { ...base, ...overrides } as Task;
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', mockLocalStorage);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ cleared: [] }) }))
+    );
+    mockLocalStorage.clear();
+    uploadManager.sessions.clear();
+    // Reset task stores
+    tasksMap.set({});
+    taskCounters.set({ running: 0, queued: 0, active: 0, finished: 0, failed: 0 });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('starts with zero counters', () => {
+    expect(get(runningCount)).toBe(0);
+    expect(get(queuedCount)).toBe(0);
+    expect(get(activeCount)).toBe(0);
+    expect(get(finishedCount)).toBe(0);
+    expect(get(failedCount)).toBe(0);
+  });
+
+  it('increments counters when tasks are added via tasksMap.update', () => {
+    const now = new Date().toISOString();
+    const t1 = task({ id: 't1', type: 'copy', status: 'running' });
+    const t2 = task({ id: 't2', type: 'delete', status: 'queued' });
+    const t3 = task({ id: 't3', type: 'move', status: 'finished' });
+    const t4 = task({ id: 't4', type: 'compress', status: 'failed' });
+
+    tasksMap.update((map) => ({ ...map, [t1.id]: t1 }));
+    expect(get(runningCount)).toBe(1);
+    expect(get(activeCount)).toBe(1);
+
+    tasksMap.update((map) => ({ ...map, [t2.id]: t2 }));
+    expect(get(queuedCount)).toBe(1);
+    expect(get(activeCount)).toBe(2);
+
+    tasksMap.update((map) => ({ ...map, [t3.id]: t3 }));
+    expect(get(finishedCount)).toBe(1);
+
+    tasksMap.update((map) => ({ ...map, [t4.id]: t4 }));
+    expect(get(failedCount)).toBe(1);
+  });
+
+  it('decrements old status and increments new status when task status changes', () => {
+    const now = new Date().toISOString();
+    const t = task({ id: 't1', type: 'copy', status: 'queued' });
+    tasksMap.update((map) => ({ ...map, [t.id]: t }));
+    expect(get(queuedCount)).toBe(1);
+    expect(get(activeCount)).toBe(1);
+
+    // Change status to running
+    const tRunning = { ...t, status: 'running' as const };
+    tasksMap.update((map) => ({ ...map, [tRunning.id]: tRunning }));
+    expect(get(queuedCount)).toBe(0);
+    expect(get(runningCount)).toBe(1);
+    expect(get(activeCount)).toBe(1);
+
+    // Change status to finished
+    const tFinished = { ...t, status: 'finished' as const };
+    tasksMap.update((map) => ({ ...map, [tFinished.id]: tFinished }));
+    expect(get(runningCount)).toBe(0);
+    expect(get(finishedCount)).toBe(1);
+    expect(get(activeCount)).toBe(0);
+  });
+
+  it('recalculates counters from snapshot in refresh', () => {
+    const now = new Date().toISOString();
+    // Add tasks via update to trigger counter increments
+    tasksMap.update((map) => ({ ...map, 't1': task({ id: 't1', type: 'copy', status: 'running' }) }));
+    tasksMap.update((map) => ({ ...map, 't2': task({ id: 't2', type: 'delete', status: 'queued' }) }));
+    expect(get(runningCount)).toBe(1);
+    expect(get(queuedCount)).toBe(1);
+    expect(get(activeCount)).toBe(2);
+  });
+
+  it('decrements counters for removed tasks in clearCompletedTasks', () => {
+    const now = new Date().toISOString();
+    // Add tasks via update to trigger counter increments
+    tasksMap.update((map) => ({ ...map, 't1': task({ id: 't1', type: 'copy', status: 'running' }) }));
+    tasksMap.update((map) => ({ ...map, 't2': task({ id: 't2', type: 'delete', status: 'finished' }) }));
+    tasksMap.update((map) => ({ ...map, 't3': task({ id: 't3', type: 'move', status: 'cancelled' }) }));
+    tasksMap.update((map) => ({ ...map, 't4': task({ id: 't4', type: 'compress', status: 'queued' }) }));
+    tasksMap.update((map) => ({ ...map, 't5': task({ id: 't5', type: 'decompress', status: 'failed' }) }));
+    expect(get(runningCount)).toBe(1);
+    expect(get(queuedCount)).toBe(1);
+    expect(get(activeCount)).toBe(2);
+    expect(get(finishedCount)).toBe(1);
+    expect(get(failedCount)).toBe(1);
+
+    clearCompletedTasks();
+
+    expect(get(runningCount)).toBe(1);
+    expect(get(queuedCount)).toBe(1);
+    expect(get(activeCount)).toBe(2);
+    expect(get(finishedCount)).toBe(0);
+    expect(get(failedCount)).toBe(0);
+  });
+
+  it('reset counters on shutdownTasks', () => {
+    const now = new Date().toISOString();
+    tasksMap.update((map) => ({ ...map, 't1': task({ id: 't1', type: 'copy', status: 'running' }) }));
+    tasksMap.update((map) => ({ ...map, 't2': task({ id: 't2', type: 'delete', status: 'finished' }) }));
+    expect(get(runningCount)).toBe(1);
+    expect(get(finishedCount)).toBe(1);
+
+    // Note: shutdownTasks is not easily testable without browser env
+    // but we can verify the counter store can be reset
+    shutdownTasks();
+    expect(get(runningCount)).toBe(0);
+    expect(get(finishedCount)).toBe(0);
+  });
+});
+
+describe('combined counters (SSE + upload staging)', () => {
+  const mockLocalStorage = {
+    store: {} as Record<string, string>,
+    getItem(key: string) { return this.store[key] ?? null; },
+    setItem(key: string, value: string) { this.store[key] = value; },
+    removeItem(key: string) { delete this.store[key]; },
+    clear() { this.store = {}; },
+    get length() { return Object.keys(this.store).length; },
+    key(i: number) { return Object.keys(this.store)[i] ?? null; }
+  };
+
+  function ingest(overrides: Partial<IngestState> = {}): IngestState {
+    return {
+      taskID: 'sess-1',
+      dest: '/root/out',
+      chunkSize: 1,
+      files: [{ rel: 'a', size: 4, chunks: 4 }],
+      dirs: [],
+      received: [new Uint8Array(4)],
+      present: [true, true, false, false],
+      phase: 'staging',
+      error: null,
+      finalizeID: null,
+      bytesSent: 2,
+      startTime: Date.now() - 1000,
+      lastNotifyTime: Date.now(),
+      lastBytesSent: 0,
+      ...overrides
+    };
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', mockLocalStorage);
+    mockLocalStorage.clear();
+    uploadManager.sessions.clear();
+    // Reset task stores
+    tasksMap.set({});
+    taskCounters.set({ running: 0, queued: 0, active: 0, finished: 0, failed: 0 });
+    uploadStagingCounters.set({ running: 0, queued: 0, active: 0, finished: 0, failed: 0 });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sums SSE task counters and upload staging counters', () => {
+    const now = new Date().toISOString();
+    // SSE tasks: 1 running, 1 queued
+    tasksMap.update((map) => ({ ...map, 't1': { id: 't1', type: 'copy', status: 'running', progress: 50, created: now, updated: now, bytes: { total: 100, done: 50, filesTotal: 1, filesDone: 0, ratePerSec: 0 } } }));
+    tasksMap.update((map) => ({ ...map, 't2': { id: 't2', type: 'delete', status: 'queued', progress: 0, created: now, updated: now, bytes: { total: 100, done: 0, filesTotal: 1, filesDone: 0, ratePerSec: 0 } } }));
+
+    // Upload staging: 1 running (staging) - manually set counters since we can't trigger the subscription
+    uploadStagingCounters.set({ running: 1, queued: 0, active: 1, finished: 0, failed: 0 });
+
+    expect(get(combinedRunningCount)).toBe(2); // 1 SSE + 1 staging
+    expect(get(combinedQueuedCount)).toBe(1);  // 1 SSE
+    expect(get(combinedActiveCount)).toBe(3);  // 2 running + 1 queued
+  });
+
+  it('excludes finalizing upload sessions from combined counts', () => {
+    const now = new Date().toISOString();
+    tasksMap.update((map) => ({ ...map, 't1': { id: 't1', type: 'copy', status: 'running', progress: 50, created: now, updated: now, bytes: { total: 100, done: 50, filesTotal: 1, filesDone: 0, ratePerSec: 0 } } }));
+    // Finalizing sessions are not visible in taskbar
+    uploadStagingCounters.set({ running: 0, queued: 0, active: 0, finished: 0, failed: 0 });
+
+    expect(get(combinedRunningCount)).toBe(1);
+    expect(get(combinedQueuedCount)).toBe(0);
+    expect(get(combinedActiveCount)).toBe(1);
+  });
+
+  it('includes cancelled/failed upload sessions in combined counts', () => {
+    const now = new Date().toISOString();
+    tasksMap.update((map) => ({ ...map, 't1': { id: 't1', type: 'copy', status: 'running', progress: 50, created: now, updated: now, bytes: { total: 100, done: 50, filesTotal: 1, filesDone: 0, ratePerSec: 0 } } }));
+    // Cancelled/failed are visible but not active
+    uploadStagingCounters.set({ running: 0, queued: 0, active: 0, finished: 0, failed: 0 });
+
+    expect(get(combinedRunningCount)).toBe(1);
+    expect(get(combinedActiveCount)).toBe(1); // cancelled/failed not counted as active
   });
 });

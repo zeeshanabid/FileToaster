@@ -1396,7 +1396,9 @@ func TestSearchTaskStartsWithAvailableCapacity(t *testing.T) {
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("copy task %d: status = %d, want 202 (%s)", i+1, rec.Code, rec.Body.String())
 		}
-		var resp struct { TaskID string `json:"taskID"` }
+		var resp struct {
+			TaskID string `json:"taskID"`
+		}
 		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil || resp.TaskID == "" {
 			t.Fatalf("copy task %d: decode: %v body=%s", i+1, err, rec.Body.String())
 		}
@@ -1441,7 +1443,9 @@ func TestSearchTaskStartsWithAvailableCapacity(t *testing.T) {
 	if searchRec.Code != http.StatusAccepted {
 		t.Fatalf("search task: status = %d, want 202 (%s)", searchRec.Code, searchRec.Body.String())
 	}
-	var searchResp struct { TaskID string `json:"taskID"` }
+	var searchResp struct {
+		TaskID string `json:"taskID"`
+	}
 	if err := json.NewDecoder(searchRec.Body).Decode(&searchResp); err != nil || searchResp.TaskID == "" {
 		t.Fatalf("search task: decode: %v body=%s", err, searchRec.Body.String())
 	}
@@ -1541,7 +1545,9 @@ func TestSearchTaskFinishesAndShowsInTaskPanel(t *testing.T) {
 	if searchRec.Code != http.StatusAccepted {
 		t.Fatalf("search task: status = %d, want 202 (%s)", searchRec.Code, searchRec.Body.String())
 	}
-	var searchResp struct { TaskID string `json:"taskID"` }
+	var searchResp struct {
+		TaskID string `json:"taskID"`
+	}
 	if err := json.NewDecoder(searchRec.Body).Decode(&searchResp); err != nil || searchResp.TaskID == "" {
 		t.Fatalf("search task: decode: %v body=%s", err, searchRec.Body.String())
 	}

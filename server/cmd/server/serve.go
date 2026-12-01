@@ -121,7 +121,8 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
 	// Generate a unique instance ID for this server run to ensure task IDs are
 	// globally unique across restarts (prevents cleared-task localStorage collision).
-	instanceID := time.Now().UTC().Format("20060102T150405Z")
+	instanceID := time.Now().UTC().Format("20060102T150405.000000000Z")
+	logger.Info("server instance ID", "instance_id", instanceID)
 	taskService := service.NewService(cfg.MaxParallelTasks, logger, instanceID)
 	registerCopyOp(taskService, roots, cfg)
 	registerMoveOp(taskService, roots, cfg)

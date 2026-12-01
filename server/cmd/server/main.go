@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"filetoaster/internal/auth"
 	"filetoaster/internal/config"
@@ -73,7 +74,7 @@ func run() error {
 		logger.Error("could not initialise admin password", "error", err.Error())
 		return err
 	}
-	guard, err := auth.NewGuard(cfg.SessionSecret, adminUser, adminHash)
+	guard, err := auth.NewGuard(cfg.SessionSecret, adminUser, adminHash, cfg.CookieSecure, time.Duration(cfg.SessionTTLHours)*time.Hour)
 	if err != nil {
 		logger.Error("could not initialise authentication", "error", err.Error())
 		return err

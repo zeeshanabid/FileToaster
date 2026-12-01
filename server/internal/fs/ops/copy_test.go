@@ -302,9 +302,8 @@ func TestRunRecursiveCopy(t *testing.T) {
 	if snap.FilesDone != 3 {
 		t.Errorf("files done = %d, want 3", snap.FilesDone)
 	}
-	if snap.Total != 4+3+3 {
-		t.Errorf("total bytes = %d, want %d", snap.Total, 4+3+3)
-	}
+	// With lazy stat, Total is not known upfront (indeterminate progress).
+	// The progress bar reports files/bytes as they are copied.
 	// The copy is byte-identical and preserves the directory structure, nested
 	// under the source directory's own basename at the destination.
 	if b, err := os.ReadFile(filepath.Join(dstDir, "src", "root.txt")); err != nil || string(b) != "root" {
@@ -364,6 +363,66 @@ func TestRunCancellation(t *testing.T) {
 	err = Run(ctx, plan, &task.Progression{}, DefaultCopyConfig())
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run err = %v, want context.Canceled", err)
+	}
+}
+
+// TestRunLazyStat verifies that copy starts immediately without upfront stat walk,
+// and progress is reported incrementally as files are copied.
+func TestRunLazyStat(t *testing.T) {
+	parent := t.TempDir()
+	src := filepath.Join(parent, "src")
+	// Create a tree with multiple files and directories.
+	writeTreeAt(t, src, map[string]string{
+		"root.txt":    "root",
+		"a/one.txt":   "one",
+		"a/b/two.txt": "two",
+		"emptydir/":   "",
+	})
+	dstDir := filepath.Join(parent, "dst")
+	roots := rootsFor(t, parent)
+
+	plan, err := Resolve(roots, []string{src}, dstDir)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	prog := &task.Progression{}
+	var snapshots []task.ByteProgress
+	prog.SetSink(func(bp task.ByteProgress) {
+		snapshots = append(snapshots, bp)
+	})
+
+	if err := Run(context.Background(), plan, prog, DefaultCopyConfig()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Verify all 3 files were copied.
+	finalSnap := prog.Snapshot()
+	if finalSnap.FilesDone != 3 {
+		t.Errorf("files done = %d, want 3", finalSnap.FilesDone)
+	}
+
+	// With lazy stat, Total is not known upfront (indeterminate progress).
+	// The progress bar reports files/bytes as they are copied.
+	if finalSnap.Total != 0 {
+		t.Errorf("total bytes = %d, want 0 (lazy stat)", finalSnap.Total)
+	}
+
+	// Verify progress was reported (at least one snapshot).
+	// Due to report throttling (150ms), fast copies may only produce one snapshot.
+	if len(snapshots) == 0 {
+		t.Errorf("expected at least 1 progress snapshot, got 0")
+	}
+
+	// Verify the copy is byte-identical and preserves the directory structure.
+	if b, err := os.ReadFile(filepath.Join(dstDir, "src", "root.txt")); err != nil || string(b) != "root" {
+		t.Errorf("src/root.txt = %q, err %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dstDir, "src", "a", "b", "two.txt")); err != nil || string(b) != "two" {
+		t.Errorf("src/a/b/two.txt = %q, err %v", b, err)
+	}
+	if st, err := os.Stat(filepath.Join(dstDir, "src", "emptydir")); err != nil || !st.IsDir() {
+		t.Errorf("src/emptydir not copied: err %v", err)
 	}
 }
 

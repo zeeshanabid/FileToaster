@@ -330,10 +330,10 @@ func TestSearchRunCancellation(t *testing.T) {
 // counted as scanned when inspected; matches are a subset of those.
 func TestSearchRunMatchesNeverExceedsScanned(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"match.txt":       "x",
-		"nomatch.txt":     "y",
-		"match-dir/file":  "x",
-		"other-dir/file":  "y",
+		"match.txt":      "x",
+		"nomatch.txt":    "y",
+		"match-dir/file": "x",
+		"other-dir/file": "y",
 	})
 	// Tree created:
 	// match.txt (file)
