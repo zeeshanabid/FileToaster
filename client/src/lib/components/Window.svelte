@@ -2497,12 +2497,12 @@ function headerLabel(key: SortKey): string {
       </svg>
     </span>
     <span class="spath-val" title={winProp.path}>{winProp.path}</span>
-    <button class="copy-path" type="button" title="Copy path to clipboard" aria-label="Copy path" onclick={copyPathToClipboard}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M9 9h10v10H9Z" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
-    </button>
     {#if status}
       <span class="status-msg">{status}</span>
     {/if}
+    <button class="copy-path" type="button" title="Copy path to clipboard" aria-label="Copy path" onclick={copyPathToClipboard}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M9 9h10v10H9Z" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+    </button>
     <span class="count">{rows.length} item{rows.length === 1 ? '' : 's'}</span>
   </footer>
 
