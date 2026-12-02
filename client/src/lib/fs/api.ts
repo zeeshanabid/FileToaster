@@ -612,14 +612,42 @@ export interface CreateUploadRequest {
 // fetches this once at startup so the client and server agree on the chunk size
 // (the server recomputes chunk counts from it) and stay within the concurrency
 // limit that avoids resource-exhaustion upload failures.
+// Also includes previewable file extensions for consistent client/server behavior.
 export interface UploadConfig {
   uploadChunkSize: number;
   maxConcurrentChunkUploads: number;
+  previewTextExtensions: string[];
+  previewImageExtensions: string[];
+}
+
+// PreviewConfig holds the previewable file extensions from the server.
+export interface PreviewConfig {
+  textExtensions: Set<string>;
+  imageExtensions: Set<string>;
 }
 
 // DEFAULT_CHUNK_SIZE is the per-file chunk size the client uploads with when the
 // server does not override it (4 MiB, matching the server default).
 export const DEFAULT_CHUNK_SIZE = 4 << 20;
+
+// Default preview extensions (fallback if server doesn't provide them).
+// These match the server's built-in defaults.
+export const DEFAULT_TEXT_EXTENSIONS = [
+  'txt', 'md', 'log', 'json', 'yaml', 'yml', 'xml', 'csv',
+  'html', 'htm', 'css', 'js', 'ts', 'jsx', 'tsx', 'mjs',
+  'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'hpp', 'cc', 'cxx',
+  'sh', 'bash', 'zsh', 'fish',
+  'toml', 'ini', 'cfg', 'conf', 'properties',
+  'sql', 'php', 'rb', 'pl', 'lua', 'vim',
+  'dockerfile', 'gitignore', 'gitattributes', 'editorconfig',
+  'env', 'env.example', 'eslintrc', 'prettierrc', 'babelrc', 'stylelintrc',
+  'markdown', 'rst', 'tex', 'adoc', 'asciidoc',
+];
+
+export const DEFAULT_IMAGE_EXTENSIONS = [
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg',
+  'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl',
+];
 
 // chunkCountForFile returns the number of fixed-size chunks a file needs at
 // `chunkSize`. A non-empty chunk size always yields at least one chunk, so even
@@ -735,8 +763,8 @@ export async function resumeUpload(taskID: string): Promise<UploadStatus> {
 
 // fetchUploadConfig returns the upload sizing the server wants the client to use:
 // the fixed per-file chunk size and the maximum number of chunks to upload at
-// once. Values fall back to the client defaults (DEFAULT_CHUNK_SIZE, 1) when the
-// server omits or clutters them, so a missing endpoint never breaks uploads.
+// once, plus the previewable file extensions. Values fall back to the client
+// defaults when the server omits them, so a missing endpoint never breaks uploads.
 export async function fetchUploadConfig(): Promise<UploadConfig> {
   const res = await fetch('/api/config', { credentials: 'include' });
   if (!res.ok) {
@@ -745,6 +773,8 @@ export async function fetchUploadConfig(): Promise<UploadConfig> {
   const data = (await res.json()) as {
     uploadChunkSize?: number;
     maxConcurrentChunkUploads?: number;
+    previewTextExtensions?: string[];
+    previewImageExtensions?: string[];
   };
   const chunkSize =
     typeof data.uploadChunkSize === 'number' && data.uploadChunkSize > 0
@@ -754,5 +784,36 @@ export async function fetchUploadConfig(): Promise<UploadConfig> {
     typeof data.maxConcurrentChunkUploads === 'number' && data.maxConcurrentChunkUploads > 0
       ? data.maxConcurrentChunkUploads
       : 1;
-  return { uploadChunkSize: chunkSize, maxConcurrentChunkUploads: maxConcurrent };
+  return {
+    uploadChunkSize: chunkSize,
+    maxConcurrentChunkUploads: maxConcurrent,
+    previewTextExtensions: data.previewTextExtensions ?? DEFAULT_TEXT_EXTENSIONS,
+    previewImageExtensions: data.previewImageExtensions ?? DEFAULT_IMAGE_EXTENSIONS,
+  };
+}
+
+// getPreviewConfig returns the previewable file extensions as Sets for efficient
+// lookup. Falls back to built-in defaults if the server doesn't provide them.
+export function getPreviewConfig(config: UploadConfig): PreviewConfig {
+  return {
+    textExtensions: new Set(config.previewTextExtensions.map(e => e.toLowerCase())),
+    imageExtensions: new Set(config.previewImageExtensions.map(e => e.toLowerCase())),
+  };
+}
+
+// isTextFile checks if a file is a text file by extension using the preview config.
+export function isTextFile(name: string, previewConfig: PreviewConfig): boolean {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  return previewConfig.textExtensions.has(ext);
+}
+
+// isImageFile checks if a file is an image file by extension using the preview config.
+export function isImageFile(name: string, previewConfig: PreviewConfig): boolean {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  return previewConfig.imageExtensions.has(ext);
+}
+
+// isPreviewableFile checks if a file is previewable (text or image) using the preview config.
+export function isPreviewableFile(name: string, previewConfig: PreviewConfig): boolean {
+  return isTextFile(name, previewConfig) || isImageFile(name, previewConfig);
 }

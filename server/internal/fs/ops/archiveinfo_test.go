@@ -78,11 +78,11 @@ func TestArchiveInfoZip(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "pkg.zip")
 	makeZip(t, archive, map[string]string{
-		"readme.txt":    "hello", // root file (5 bytes)
-		"notes.log":     "world", // root file (5 bytes)
-		"assets":        "",      // root dir
-		"assets/a.png":  "abcde", // nested file (5 bytes)
-		"assets/sub":    "",      // nested dir (not root-level)
+		"readme.txt":   "hello", // root file (5 bytes)
+		"notes.log":    "world", // root file (5 bytes)
+		"assets":       "",      // root dir
+		"assets/a.png": "abcde", // nested file (5 bytes)
+		"assets/sub":   "",      // nested dir (not root-level)
 	})
 	roots := fs.NewRoots(root)
 
@@ -130,8 +130,8 @@ func TestArchiveInfoTarGz(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "bundle.tar.gz")
 	makeTarGz(t, archive, map[string]string{
-		"doc.txt":      "content", // root file (7 bytes)
-		"data":         "",        // root dir
+		"doc.txt":       "content",  // root file (7 bytes)
+		"data":          "",         // root dir
 		"data/file.bin": "12345678", // nested file (8 bytes)
 	})
 	roots := fs.NewRoots(root)
@@ -230,8 +230,8 @@ func TestArchiveInfoOnlyNestedFiles(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "nested.zip")
 	makeZip(t, archive, map[string]string{
-		"pkg/file1.txt": "content1",
-		"pkg/file2.txt": "content2",
+		"pkg/file1.txt":     "content1",
+		"pkg/file2.txt":     "content2",
 		"pkg/sub/file3.txt": "content3",
 	})
 	roots := fs.NewRoots(root)
@@ -264,11 +264,11 @@ func TestArchiveInfoMixedRootAndNested(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "mixed.zip")
 	makeZip(t, archive, map[string]string{
-		"readme.txt":     "root file",
-		"config.json":    "config",
-		"src/main.go":    "package main",
-		"src/utils.go":   "utils",
-		"docs/guide.md":  "guide",
+		"readme.txt":    "root file",
+		"config.json":   "config",
+		"src/main.go":   "package main",
+		"src/utils.go":  "utils",
+		"docs/guide.md": "guide",
 	})
 	roots := fs.NewRoots(root)
 
@@ -307,9 +307,9 @@ func TestArchiveInfoMultipleTopLevelDirs(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "multidir.zip")
 	makeZip(t, archive, map[string]string{
-		"dir1/file1.txt": "a",
-		"dir1/file2.txt": "b",
-		"dir2/file3.txt": "c",
+		"dir1/file1.txt":     "a",
+		"dir1/file2.txt":     "b",
+		"dir2/file3.txt":     "c",
 		"dir3/sub/file4.txt": "d",
 	})
 	roots := fs.NewRoots(root)
@@ -346,10 +346,10 @@ func TestArchiveInfoExplicitRootDirNotDuplicated(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "explicit.zip")
 	makeZip(t, archive, map[string]string{
-		"assets/":          "",      // explicit root dir
-		"assets/img.png":   "img",
+		"assets/":              "", // explicit root dir
+		"assets/img.png":       "img",
 		"assets/css/style.css": "css",
-		"other.txt":        "other",
+		"other.txt":            "other",
 	})
 	roots := fs.NewRoots(root)
 
