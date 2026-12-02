@@ -66,6 +66,7 @@ FileToaster is a modern, self-hosted file manager built for homelabs and persona
 | **Text Preview** | Open text files (code, logs, configs, etc.) in a dedicated preview window. Opens on Enter or double-click from file windows and search results. |
 | **Preview Archived Files** | Preview the contents of `.zip`, `.tar`, and `.tar.gz`/`.tgz` archives. Opens on Enter, double-click, or the "Preview" context-menu action and shows the number of files and folders, the archive size, the estimated extracted size, and the root-level file/folder list. Archived files also get a dedicated archive icon. |
 | **Self-Hosted Friendly** | Single binary, no database, config via YAML + env vars, runs as non-root, perfect for homelabs and containers. |
+| **FTP/SFTP Replacement** | Access and manage files over HTTP(S) with a modern web UI — no FTP/SFTP server needed; works through firewalls, reverse proxies, and VPNs. |
 
 ---
 
