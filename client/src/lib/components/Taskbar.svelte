@@ -8,6 +8,7 @@
   import Portal from './Portal.svelte';
   import { openWindow } from '$lib/store/windows';
   import { isWithin } from '$lib/fs/paths';
+  import { fetchRoots } from '$lib/roots';
 
   // Callback to open the change-password dialog. The dialog itself is owned by
   // the page root so it renders outside this taskbar's stacking context.
@@ -29,22 +30,13 @@
   let openPathError = $state<string | null>(null);
   let openPathInputEl: HTMLInputElement | null = $state(null);
 
-  // Roots are needed for validation - fetch them
+  // Roots are needed for validation - fetch them using shared cached function
   let roots = $state<Array<{ name: string; path: string }>>([]);
   let rootsLoaded = $state(false);
 
   onMount(async () => {
     try {
-      const res = await fetch('/api/fs/roots', {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (res.ok) {
-        const body = await res.json();
-        if (body.allowed_paths) {
-          roots = body.allowed_paths;
-        }
-      }
+      roots = await fetchRoots();
     } catch {
       // Ignore - roots will be empty
     } finally {
