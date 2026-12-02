@@ -1528,6 +1528,11 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
     if (e.detail !== 0) return;
     void navigate(dir);
   }
+  function onTwistyClick(e: MouseEvent, dir: string) {
+    e.stopPropagation();
+    tree.toggleExpand(winProp.id, dir).then(() => frame += 1).catch(() => frame += 1);
+    frame += 1;
+  }
 
   // Move up one directory from the currently opened folder (the toolbar "up"
   // button). Never navigates above the window's root path.
@@ -2027,8 +2032,9 @@ function headerLabel(key: SortKey): string {
     // The arrow tracks expansion state immediately, so it points down the
     // moment a directory is expanded — even while its children are still
     // loading — and points right while the directory is collapsed.
-    if (!win) return '▸';
-    return tree.isExpanded(win.id, dir) ? '▾' : '▸';
+    frame; // reactive dependency: re-evaluate when frame changes
+    const windowId = win?.id ?? winProp.id;
+    return tree.isExpanded(windowId, dir) ? '▾' : '▸';
   }
 
   // --- formatting helpers (shared with the info dialog via $lib/fs/format) ---
@@ -2393,7 +2399,7 @@ function headerLabel(key: SortKey): string {
               openContextMenu(e, 'folder', [{ path: dir, name: label(dir), type: 'dir' }], dir);
             }}
           >
-            <span class="twisty" aria-hidden="true" onclick={(e) => { e.stopPropagation(); void tree.toggleExpand(winProp.id, dir).then(() => frame += 1).catch(() => frame += 1); frame += 1; }}>{arrow(dir)}</span>
+            <span class="twisty" aria-hidden="true" onclick={(e) => onTwistyClick(e, dir)}>{arrow(dir)}</span>
              <span class="ticon" aria-hidden="true">
                <FileIcon type="folder" />
              </span>
@@ -3008,10 +3014,10 @@ function headerLabel(key: SortKey): string {
     display: grid;
     place-items: center;
     flex: none;
-    width: 26px;
-    height: 24px;
+    width: 34px;
+    height: 31px;
     margin-top: -1px;
-    font-size: 14.3px;
+    font-size: 19px;
     line-height: 1;
     font-weight: 700;
     color: var(--text-muted);
