@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/svelte';
 import { within } from '@testing-library/dom';
 import ArchivePreviewDialog from '$lib/components/ArchivePreviewDialog.svelte';
 import { formatSize } from '$lib/fs/format';
@@ -92,7 +92,8 @@ describe('ArchivePreviewDialog', () => {
     render(ArchivePreviewDialog, { info, loading: false, onClose });
 
     const dialog = screen.getByTestId('archive-preview-dialog');
-    expect(within(dialog).getAllByText('File').length).toBeGreaterThan(0);
+    const fileTypeCells = within(dialog).getAllByText('File');
+    expect(fileTypeCells.length).toBe(2);
     expect(within(dialog).getByText(formatSize(512))).toBeInTheDocument();
     expect(within(dialog).getByText(formatSize(256))).toBeInTheDocument();
   });
@@ -120,22 +121,16 @@ describe('ArchivePreviewDialog', () => {
 
     const closeBtn = getByLabelText('Close');
     expect(closeBtn).toBeInTheDocument();
-  });
-
-  it('has close button in header', () => {
-    const info = createMockArchiveInfo();
-    const { getByLabelText } = render(ArchivePreviewDialog, { info, loading: false, onClose });
-
-    const closeBtn = getByLabelText('Close');
-    expect(closeBtn).toBeInTheDocument();
+    expect(closeBtn).toHaveAttribute('type', 'button');
   });
 
   it('has close button in footer', () => {
     const info = createMockArchiveInfo();
-    const { getByRole, container } = render(ArchivePreviewDialog, { info, loading: false, onClose });
+    const { container } = render(ArchivePreviewDialog, { info, loading: false, onClose });
 
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
-    const footerCloseBtn = within(dialog).getByText('Close');
+    const footer = dialog.querySelector('footer') as HTMLElement;
+    const footerCloseBtn = within(footer).getByRole('button', { name: 'Close' });
     expect(footerCloseBtn).toBeInTheDocument();
   });
 
@@ -151,10 +146,11 @@ describe('ArchivePreviewDialog', () => {
 
   it('calls onClose when footer close button is clicked', () => {
     const info = createMockArchiveInfo();
-    const { getByRole, container } = render(ArchivePreviewDialog, { info, loading: false, onClose });
+    const { container } = render(ArchivePreviewDialog, { info, loading: false, onClose });
 
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
-    const footerCloseBtn = within(dialog).getByText('Close');
+    const footer = dialog.querySelector('footer') as HTMLElement;
+    const footerCloseBtn = within(footer).getByRole('button', { name: 'Close' });
     footerCloseBtn.click();
 
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -162,7 +158,7 @@ describe('ArchivePreviewDialog', () => {
 
   it('calls onClose when backdrop is clicked', () => {
     const info = createMockArchiveInfo();
-    const { getByRole, container } = render(ArchivePreviewDialog, { info, loading: false, onClose });
+    const { container } = render(ArchivePreviewDialog, { info, loading: false, onClose });
 
     const overlay = container.querySelector('[role="presentation"]') as HTMLElement;
     fireEvent.mouseDown(overlay);
