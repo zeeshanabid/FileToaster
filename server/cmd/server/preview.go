@@ -122,17 +122,49 @@ func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig
 	_, _ = io.Copy(w, f)
 }
 
+// PreviewTextExtensions returns the list of text file extensions that can be previewed.
+// The extensions are returned without the leading dot (e.g., "txt", "md").
+func PreviewTextExtensions() []string {
+	return []string{
+		"txt", "md", "log", "json", "yaml", "yml", "xml", "csv",
+		"html", "htm", "css", "js", "ts", "jsx", "tsx", "mjs",
+		"py", "rs", "go", "java", "c", "cpp", "h", "hpp", "cc", "cxx",
+		"sh", "bash", "bashrc", "zsh", "zshrc", "fish", "profile",
+		"toml", "ini", "cfg", "conf", "properties",
+		"sql", "php", "rb", "pl", "lua", "vim",
+		"dockerfile", "gitignore", "gitattributes", "editorconfig",
+		"env", "env.example", "eslintrc", "prettierrc", "babelrc", "stylelintrc",
+		"markdown", "rst", "tex", "adoc", "asciidoc",
+	}
+}
+
+// PreviewImageExtensions returns the list of image file extensions that can be previewed.
+// The extensions are returned without the leading dot (e.g., "jpg", "png").
+func PreviewImageExtensions() []string {
+	return []string{
+		"jpg", "jpeg", "png", "gif", "webp", "bmp", "svg",
+		"tif", "tiff", "ico", "heic", "avif", "jxl",
+	}
+}
+
 // isPreviewableFile checks if the file extension is a known previewable format (image or text).
 func isPreviewableFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
-	switch ext {
-	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tif", ".tiff", ".ico", ".heic", ".avif", ".jxl":
-		return true
-	case ".txt", ".md", ".log", ".json", ".yaml", ".yml", ".xml", ".csv", ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".py", ".rs", ".go", ".java", ".c", ".cpp", ".h", ".hpp", ".sh", ".bash", ".zsh", ".fish", ".toml", ".ini", ".cfg", ".conf", ".properties", ".sql", ".php", ".rb", ".pl", ".lua", ".vim", ".dockerfile", ".gitignore", ".gitattributes", ".editorconfig", ".env", ".env.example", ".eslintrc", ".prettierrc", ".babelrc", ".stylelintrc", ".markdown", ".rst", ".tex", ".adoc", ".asciidoc":
-		return true
-	default:
+	if ext == "" {
 		return false
 	}
+	ext = ext[1:] // Remove leading dot
+	for _, e := range PreviewTextExtensions() {
+		if e == ext {
+			return true
+		}
+	}
+	for _, e := range PreviewImageExtensions() {
+		if e == ext {
+			return true
+		}
+	}
+	return false
 }
 
 // mimeTypeForPath returns the MIME type for the given file extension.

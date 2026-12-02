@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { derived } from 'svelte/store';
+  import { derived, get } from 'svelte/store';
   import {
     closeWindow,
     displayName,
@@ -17,18 +17,7 @@
     windows,
     type AppWindow
   } from '$lib/store/windows';
-import {
-  cancelTask,
-  downloadFile,
-  type Entry,
-  fetchInfo,
-  type FileInfo,
-  mkdirDirectory,
-  renameFile,
-  submitSearch,
-  fetchArchiveInfo,
-  type ArchiveInfo
-} from '$lib/fs/api';
+  import { cancelTask, downloadFile, type Entry, fetchInfo, type FileInfo, mkdirDirectory, renameFile, submitSearch, fetchArchiveInfo, type ArchiveInfo, isTextFile, isImageFile, isPreviewableFile } from '$lib/fs/api';
   import {
     beginSearch,
     buildSearchRequest,
@@ -45,8 +34,7 @@ import {
   manifestForDataTransfer,
   type DnDItem
 } from '$lib/fs/upload';
-import {
-  clipboard,
+import { clipboard,
   cutEntries,
   cutMode,
   clearClipboard,
@@ -60,6 +48,7 @@ import {
   submitTruncateTask,
   taskPanelOpen
 } from '$lib/store/tasks';
+import { previewConfigStore } from '$lib/store/preview';
 import { isArchiveFile } from '$lib/fs/archive';
 import { basename, isWithin } from '$lib/fs/paths';
 import FileIcon from './FileIcon.svelte';
@@ -476,7 +465,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     kbAnchor = null;
     // Notify preview if first item is an image
     const firstEntry = entries[0];
-    if (firstEntry && firstEntry.type === 'file' && isImageFile(firstEntry.name)) {
+    if (firstEntry && firstEntry.type === 'file' && previewConfig && isImageFile(firstEntry.name, previewConfig)) {
       notifyPreviewUpdate(firstEntry.path);
     }
   }
@@ -1103,36 +1092,27 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     }
   }
 
-  // Check if a file is an image by extension
-  function isImageFile(name: string): boolean {
-    const ext = name.toLowerCase().split('.').pop();
-    return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl'].includes(ext ?? '');
-  }
-
-  // Check if a file is a text file by extension
-  function isTextFile(name: string): boolean {
-    const ext = name.toLowerCase().split('.').pop();
-    return ['txt', 'md', 'log', 'json', 'yaml', 'yml', 'xml', 'csv', 'html', 'htm', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'hpp', 'sh', 'bash', 'zsh', 'fish', 'toml', 'ini', 'cfg', 'conf', 'properties', 'sql', 'php', 'rb', 'pl', 'lua', 'vim', 'dockerfile', 'gitignore', 'gitattributes', 'editorconfig', 'env', 'eslintrc', 'prettierrc', 'babelrc', 'stylelintrc', 'markdown', 'rst', 'tex', 'adoc', 'asciidoc'].includes(ext ?? '');
-  }
+  // Preview config from server (for consistent file type checking)
+  const previewConfig = $derived(get(previewConfigStore));
 
   // Check if the current selection is a single image file
   const previewEntries = $derived(
     entries.filter((it) => selected.has(it.path)).map((it) => ({ path: it.path, name: it.name, type: it.type }))
   );
   const canPreview = $derived(
-    previewEntries.length === 1 && previewEntries[0].type === 'file' && isImageFile(previewEntries[0].name)
+    previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && isImageFile(previewEntries[0].name, previewConfig)
   );
   const canPreviewText = $derived(
-    previewEntries.length === 1 && previewEntries[0].type === 'file' && isTextFile(previewEntries[0].name)
+    previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && isTextFile(previewEntries[0].name, previewConfig)
   );
 
   // Open image preview window for the selected image
   async function openImagePreview(row?: Entry) {
-    if (!win) return;
+    if (!win || !previewConfig) return;
     // If row is provided (from double-click), use it directly
     // Otherwise fall back to selected item (from context menu, Enter key, etc.)
     const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
-    if (!targetRow || targetRow.type !== 'file' || !isImageFile(targetRow.name)) return;
+    if (!targetRow || targetRow.type !== 'file' || !isImageFile(targetRow.name, previewConfig)) return;
     const imagePath = targetRow.path;
     const imageName = targetRow.name;
     const rootPath = win.rootPath;
@@ -1146,9 +1126,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
 
   // Open text preview window for the selected text file
   async function openTextPreview(row?: Entry) {
-    if (!win) return;
+    if (!win || !previewConfig) return;
     const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
-    if (!targetRow || targetRow.type !== 'file' || !isTextFile(targetRow.name)) return;
+    if (!targetRow || targetRow.type !== 'file' || !isTextFile(targetRow.name, previewConfig)) return;
     const filePath = targetRow.path;
     const fileName = targetRow.name;
     const rootPath = win.rootPath;
@@ -1162,9 +1142,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
 
   // Dispatch event to update preview window when selection changes
   function notifyPreviewUpdate(path: string) {
-    if (!win) return;
+    if (!win || !previewConfig) return;
     const entry = entries.find((it) => it.path === path);
-    if (entry && entry.type === 'file' && isImageFile(entry.name)) {
+    if (entry && entry.type === 'file' && isImageFile(entry.name, previewConfig)) {
       window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
         detail: { windowId: win.id, path: entry.path }
       }));
@@ -1756,9 +1736,9 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
         void navigate(target.path);
       } else if (isArchiveFile(target.name)) {
         openArchivePreview(target.path, target.name);
-      } else if (isImageFile(target.name)) {
+      } else if (previewConfig && isImageFile(target.name, previewConfig)) {
         openImagePreview();
-      } else if (isTextFile(target.name)) {
+      } else if (previewConfig && isTextFile(target.name, previewConfig)) {
         openTextPreview();
       }
     }
@@ -2487,13 +2467,13 @@ function headerLabel(key: SortKey): string {
                   data-row-path={row.path}
                   draggable={selected.has(row.path)}
                    onclick={(e) => onRowClick(e, row)}
-                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isArchiveFile(row.name)) { selectOnly(row.path); openArchivePreview(row.path, row.name); } else if (isImageFile(row.name)) { selectOnly(row.path); openImagePreview(row); } else if (isTextFile(row.name)) { selectOnly(row.path); openTextPreview(row); } }}
+                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isArchiveFile(row.name)) { selectOnly(row.path); openArchivePreview(row.path, row.name); } else if (previewConfig && isImageFile(row.name, previewConfig)) { selectOnly(row.path); openImagePreview(row); } else if (previewConfig && isTextFile(row.name, previewConfig)) { selectOnly(row.path); openTextPreview(row); } }}
                    ondragstart={(e) => onRowDragStart(e, row)}
                    oncontextmenu={(e) => onRowContextMenu(e, row)}
                 >
                   <td class="name">
                     <span class="fg" aria-hidden="true">
-                      <FileIcon type={row.type === 'dir' ? 'folder' : isArchiveFile(row.name) ? 'archive' : (isImageFile(row.name) ? 'image' : (isTextFile(row.name) ? 'text' : 'doc'))} name={row.name} />
+                      <FileIcon type={row.type === 'dir' ? 'folder' : isArchiveFile(row.name) ? 'archive' : (previewConfig && isImageFile(row.name, previewConfig) ? 'image' : (previewConfig && isTextFile(row.name, previewConfig) ? 'text' : 'doc'))} name={row.name} />
                     </span>
                     <span class="rname">{row.name}</span>
                   </td>
