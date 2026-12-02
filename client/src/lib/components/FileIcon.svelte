@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { isArchiveFile } from '$lib/fs/archive';
+
   let { type = 'doc', color = 'var(--accent)', name = '' }: { type?: string; color?: string; name?: string } = $props();
 
   // Check if a file is a text file by extension
@@ -8,7 +10,8 @@
   }
 
   const isText = $derived(name && isTextFile(name));
-  const iconType = $derived(type === 'folder' ? 'folder' : (isText ? 'text' : type));
+  const isArchive = $derived(name && isArchiveFile(name));
+  const iconType = $derived(type === 'folder' ? 'folder' : (isArchive ? 'archive' : (isText ? 'text' : type)));
 </script>
 
 <span class="fg" style="color:{color}" aria-hidden="true">
@@ -29,6 +32,12 @@
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">
       <path d="M5 2h6l4 4v12H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" />
       <path d="M7 10h6M7 13h6M9 7v6" />
+    </svg>
+  {:else if iconType === 'archive'}
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">
+      <rect x="2" y="4" width="16" height="12" rx="2" />
+      <path d="M3 10h14" />
+      <path d="M5 6h3M9 6h3M13 6h3" />
     </svg>
   {:else}
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">

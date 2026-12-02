@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -493,6 +496,314 @@ func TestServeFsValidatePath(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", rec.Code)
+		}
+	})
+}
+
+// archiveInfoBody marshals an fsArchiveInfoRequest into a JSON request body.
+func archiveInfoBody(path string) *bytes.Reader {
+	b, _ := json.Marshal(fsArchiveInfoRequest{Path: path})
+	return bytes.NewReader(b)
+}
+
+// makeTestZip creates a zip archive at path with the given entries.
+// name->"" means a directory entry; name->content means a regular file.
+func makeTestZip(t *testing.T, path string, entries map[string]string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create zip: %v", err)
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	for name, content := range entries {
+		if content == "" {
+			if _, err := zw.Create(name + "/"); err != nil {
+				t.Fatalf("create zip dir: %v", err)
+			}
+			continue
+		}
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create zip file: %v", err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatalf("write zip file: %v", err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+}
+
+// makeTestTarGz creates a tar.gz archive at path with the given entries.
+func makeTestTarGz(t *testing.T, path string, entries map[string]string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create targz: %v", err)
+	}
+	defer f.Close()
+	gw := gzip.NewWriter(f)
+	tw := tar.NewWriter(gw)
+	for name, content := range entries {
+		if content == "" {
+			if err := tw.WriteHeader(&tar.Header{Name: name + "/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+				t.Fatalf("write targz dir header: %v", err)
+			}
+			continue
+		}
+		hdr := &tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("write targz file header: %v", err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatalf("write targz file: %v", err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close targz writer: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("close targz gzip: %v", err)
+	}
+}
+
+func TestServeFsArchiveInfo(t *testing.T) {
+	cfg := buildTestConfig(t)
+	root := cfg.AllowedPaths[0].Path
+
+	archive := filepath.Join(root, "test.zip")
+	makeTestZip(t, archive, map[string]string{
+		"readme.txt":   "hello",
+		"notes.log":    "world",
+		"assets":       "",
+		"assets/a.png": "abcde",
+		"assets/sub":   "",
+	})
+
+	t.Run("returns archive info for zip", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		serveFsArchiveInfo(rec, httptest.NewRequest(http.MethodPost, "/api/fs/archive-info", archiveInfoBody(archive)), cfg)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+
+		var info struct {
+			Path          string `json:"path"`
+			Name          string `json:"name"`
+			Format        string `json:"format"`
+			ArchiveSize   int64  `json:"archiveSize"`
+			EstimatedSize int64  `json:"estimatedSize"`
+			RootFiles     int    `json:"rootFiles"`
+			RootDirs      int    `json:"rootDirs"`
+			TotalFiles    int    `json:"totalFiles"`
+			TotalDirs     int    `json:"totalDirs"`
+			Entries       []struct {
+				Name     string `json:"name"`
+				Size     int64  `json:"size"`
+				IsDir    bool   `json:"isDir"`
+				Modified string `json:"modified"`
+			} `json:"entries"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&info); err != nil {
+			t.Fatal(err)
+		}
+
+		if info.Name != "test.zip" {
+			t.Errorf("name = %q, want test.zip", info.Name)
+		}
+		if info.Format != "zip" {
+			t.Errorf("format = %q, want zip", info.Format)
+		}
+		if info.ArchiveSize == 0 {
+			t.Error("archiveSize = 0, want > 0")
+		}
+		if info.EstimatedSize != 15 {
+			t.Errorf("estimatedSize = %d, want 15", info.EstimatedSize)
+		}
+		if info.RootFiles != 2 {
+			t.Errorf("rootFiles = %d, want 2", info.RootFiles)
+		}
+		if info.RootDirs != 1 {
+			t.Errorf("rootDirs = %d, want 1", info.RootDirs)
+		}
+		if info.TotalFiles != 3 {
+			t.Errorf("totalFiles = %d, want 3", info.TotalFiles)
+		}
+		if info.TotalDirs != 2 {
+			t.Errorf("totalDirs = %d, want 2", info.TotalDirs)
+		}
+		if len(info.Entries) != 3 {
+			t.Fatalf("entries len = %d, want 3 (root-level only)", len(info.Entries))
+		}
+		for _, e := range info.Entries {
+			if e.Name == "assets/sub" {
+				t.Errorf("nested dir %q should not appear in root-level listing", e.Name)
+			}
+			if e.IsDir && e.Name == "readme.txt" {
+				t.Errorf("file %q should not appear as directory in listing", e.Name)
+			}
+		}
+	})
+}
+
+func TestServeFsArchiveInfoTarGz(t *testing.T) {
+	cfg := buildTestConfig(t)
+	root := cfg.AllowedPaths[0].Path
+
+	archive := filepath.Join(root, "bundle.tar.gz")
+	makeTestTarGz(t, archive, map[string]string{
+		"doc.txt":       "content",
+		"data":          "",
+		"data/file.bin": "12345678",
+	})
+
+	t.Run("returns archive info for tar.gz", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		serveFsArchiveInfo(rec, httptest.NewRequest(http.MethodPost, "/api/fs/archive-info", archiveInfoBody(archive)), cfg)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+
+		var info struct {
+			Format        string `json:"format"`
+			EstimatedSize int64  `json:"estimatedSize"`
+			TotalFiles    int    `json:"totalFiles"`
+			TotalDirs     int    `json:"totalDirs"`
+			RootFiles     int    `json:"rootFiles"`
+			RootDirs      int    `json:"rootDirs"`
+			Entries       []struct {
+				Name string `json:"name"`
+			} `json:"entries"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&info); err != nil {
+			t.Fatal(err)
+		}
+
+		if info.Format != "targz" {
+			t.Errorf("format = %q, want targz", info.Format)
+		}
+		if info.EstimatedSize != 15 {
+			t.Errorf("estimatedSize = %d, want 15", info.EstimatedSize)
+		}
+		if info.TotalFiles != 2 {
+			t.Errorf("totalFiles = %d, want 2", info.TotalFiles)
+		}
+		if info.TotalDirs != 1 {
+			t.Errorf("totalDirs = %d, want 1", info.TotalDirs)
+		}
+		if info.RootFiles != 1 || info.RootDirs != 1 {
+			t.Errorf("rootFiles = %d, rootDirs = %d, want 1,1", info.RootFiles, info.RootDirs)
+		}
+		if len(info.Entries) != 2 {
+			t.Fatalf("entries len = %d, want 2", len(info.Entries))
+		}
+	})
+}
+
+func TestServeFsArchiveInfoValidates(t *testing.T) {
+	cfg := buildTestConfig(t)
+	root := cfg.AllowedPaths[0].Path
+
+	for _, tc := range []struct {
+		name     string
+		body     io.Reader
+		wantCode int
+		setup    func() string
+	}{{
+		name:     "empty body",
+		body:     http.NoBody,
+		wantCode: http.StatusBadRequest,
+		setup:    func() string { return "" },
+	}, {
+		name:     "empty path field",
+		body:     bytes.NewReader([]byte(`{"path":""}`)),
+		wantCode: http.StatusBadRequest,
+		setup:    func() string { return "" },
+	}, {
+		name:     "malformed json",
+		body:     bytes.NewReader([]byte(`not-json`)),
+		wantCode: http.StatusBadRequest,
+		setup:    func() string { return "" },
+	}, {
+		name:     "path outside roots",
+		body:     nil, // will be set in test
+		wantCode: http.StatusForbidden,
+		setup: func() string {
+			outside := filepath.Join(filepath.Dir(root), "outside")
+			if err := os.MkdirAll(outside, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(outside, "test.zip")
+			makeTestZip(t, archive, map[string]string{"a.txt": "x"})
+			return archive
+		},
+	}, {
+		name:     "unsupported format",
+		body:     nil,
+		wantCode: http.StatusBadRequest,
+		setup: func() string {
+			other := filepath.Join(root, "file.rar")
+			if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return other
+		},
+	}, {
+		name:     "directory rejected",
+		body:     nil,
+		wantCode: http.StatusBadRequest,
+		setup: func() string {
+			return root
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.setup()
+			var body io.Reader = tc.body
+			if body == nil && path != "" {
+				body = archiveInfoBody(path)
+			}
+			rec := httptest.NewRecorder()
+			serveFsArchiveInfo(rec, httptest.NewRequest(http.MethodPost, "/api/fs/archive-info", body), cfg)
+			if rec.Code != tc.wantCode {
+				t.Errorf("status = %d, want %d (body %s)", rec.Code, tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestServeFsArchiveInfoRequiresAuth(t *testing.T) {
+	guard := newTestGuard(t)
+	cfg := buildTestConfig(t)
+	root := cfg.AllowedPaths[0].Path
+
+	archive := filepath.Join(root, "test.zip")
+	makeTestZip(t, archive, map[string]string{"a.txt": "x"})
+
+	t.Run("no cookie is rejected", func(t *testing.T) {
+		handler := guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			serveFsArchiveInfo(w, r, cfg)
+		}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/fs/archive-info", archiveInfoBody(archive)))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("status = %d, want 401", rec.Code)
+		}
+	})
+
+	t.Run("valid cookie is accepted", func(t *testing.T) {
+		handler := guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			serveFsArchiveInfo(w, r, cfg)
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/api/fs/archive-info", archiveInfoBody(archive))
+		req.AddCookie(signedSession(t, guard))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
 		}
 	})
 }

@@ -17,7 +17,18 @@
     windows,
     type AppWindow
   } from '$lib/store/windows';
-  import { cancelTask, downloadFile, type Entry, fetchInfo, type FileInfo, mkdirDirectory, renameFile, submitSearch } from '$lib/fs/api';
+import {
+  cancelTask,
+  downloadFile,
+  type Entry,
+  fetchInfo,
+  type FileInfo,
+  mkdirDirectory,
+  renameFile,
+  submitSearch,
+  fetchArchiveInfo,
+  type ArchiveInfo
+} from '$lib/fs/api';
   import {
     beginSearch,
     buildSearchRequest,
@@ -54,15 +65,16 @@ import { basename, isWithin } from '$lib/fs/paths';
 import FileIcon from './FileIcon.svelte';
 import ContextMenu from './ContextMenu.svelte';
 import InfoDialog from './InfoDialog.svelte';
+import ArchivePreviewDialog from './ArchivePreviewDialog.svelte';
 import ConfirmDelete from './ConfirmDelete.svelte';
 import ConfirmMove from './ConfirmMove.svelte';
 import ConfirmDropMode from './ConfirmDropMode.svelte';
 import Portal from './Portal.svelte';
 import ConfirmCompress from './ConfirmCompress.svelte';
 import ConfirmDecompress from './ConfirmDecompress.svelte';
-  import ConfirmTruncate from './ConfirmTruncate.svelte';
-  import AdvancedSearch from './AdvancedSearch.svelte';
-  import { formatSize, formatDate, getFileType } from '$lib/fs/format';
+import ConfirmTruncate from './ConfirmTruncate.svelte';
+import AdvancedSearch from './AdvancedSearch.svelte';
+import { formatSize, formatDate, getFileType } from '$lib/fs/format';
 
   let { window: winProp }: { window: AppWindow } = $props();
 
@@ -567,6 +579,13 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
         // single folder target.
         void navigate(menuContextPath);
         break;
+      case 'preview-archive':
+        // Preview the contents of the selected archive file (zip/tar/tar.gz).
+        if (selected.size === 1) {
+          const target = entries.find((it) => selected.has(it.path));
+          if (target) void openArchivePreview(target.path, target.name);
+        }
+        break;
       case 'open-new-window':
         // Open the directory in a new window with the original root path
         // so the tree shows the full path from the root
@@ -648,6 +667,54 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     infoOpen = false;
     infoItems = null;
     infoError = null;
+  }
+
+  // --- archive preview dialog ---
+  let archivePreviewOpen = $state(false);
+  let archivePreviewInfo = $state<ArchiveInfo | null>(null);
+  let archivePreviewLoading = $state(false);
+  let archivePreviewError = $state<string | null>(null);
+
+  async function openArchivePreview(path: string, name: string) {
+    archivePreviewLoading = true;
+    archivePreviewError = null;
+    archivePreviewInfo = {
+      path,
+      name,
+      format: '',
+      archiveSize: 0,
+      estimatedSize: 0,
+      rootFiles: 0,
+      rootDirs: 0,
+      totalFiles: 0,
+      totalDirs: 0,
+      entries: []
+    };
+    archivePreviewOpen = true;
+    try {
+      archivePreviewInfo = await fetchArchiveInfo(path);
+    } catch (err) {
+      archivePreviewInfo = {
+        path,
+        name,
+        format: '',
+        archiveSize: 0,
+        estimatedSize: 0,
+        rootFiles: 0,
+        rootDirs: 0,
+        totalFiles: 0,
+        totalDirs: 0,
+        entries: []
+      };
+      archivePreviewError = err instanceof Error ? err.message : 'could not load archive preview';
+    } finally {
+      archivePreviewLoading = false;
+    }
+  }
+  function closeArchivePreview() {
+    archivePreviewOpen = false;
+    archivePreviewInfo = null;
+    archivePreviewError = null;
   }
 
   // --- delete: confirm dialog then submit a tracked async task ---------------
@@ -1461,6 +1528,11 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
     if (e.detail !== 0) return;
     void navigate(dir);
   }
+  function onTwistyClick(e: MouseEvent, dir: string) {
+    e.stopPropagation();
+    tree.toggleExpand(winProp.id, dir).then(() => frame += 1).catch(() => frame += 1);
+    frame += 1;
+  }
 
   // Move up one directory from the currently opened folder (the toolbar "up"
   // button). Never navigates above the window's root path.
@@ -1673,7 +1745,8 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
   }
 
   // Enter opens the directory under the keyboard cursor (or the single selected
-  // directory); Enter on an image file opens the preview; Enter on a text file opens the text preview.
+  // directory); Enter on an image file opens the preview; Enter on a text file opens the text preview;
+  // Enter on an archive file opens the archive preview dialog.
   function openCursorDirectory() {
     const candidate = cursor ? rows.find((r) => r.path === cursor) : undefined;
     const single = selected.size === 1 ? rows.find((r) => selected.has(r.path)) : undefined;
@@ -1681,6 +1754,8 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
     if (target) {
       if (target.type === 'dir') {
         void navigate(target.path);
+      } else if (isArchiveFile(target.name)) {
+        openArchivePreview(target.path, target.name);
       } else if (isImageFile(target.name)) {
         openImagePreview();
       } else if (isTextFile(target.name)) {
@@ -1957,8 +2032,9 @@ function headerLabel(key: SortKey): string {
     // The arrow tracks expansion state immediately, so it points down the
     // moment a directory is expanded — even while its children are still
     // loading — and points right while the directory is collapsed.
-    if (!win) return '▸';
-    return tree.isExpanded(win.id, dir) ? '▾' : '▸';
+    frame; // reactive dependency: re-evaluate when frame changes
+    const windowId = win?.id ?? winProp.id;
+    return tree.isExpanded(windowId, dir) ? '▾' : '▸';
   }
 
   // --- formatting helpers (shared with the info dialog via $lib/fs/format) ---
@@ -2323,7 +2399,7 @@ function headerLabel(key: SortKey): string {
               openContextMenu(e, 'folder', [{ path: dir, name: label(dir), type: 'dir' }], dir);
             }}
           >
-            <span class="twisty" aria-hidden="true" onclick={(e) => { e.stopPropagation(); void tree.toggleExpand(winProp.id, dir).then(() => frame += 1).catch(() => frame += 1); frame += 1; }}>{arrow(dir)}</span>
+            <span class="twisty" aria-hidden="true" onclick={(e) => onTwistyClick(e, dir)}>{arrow(dir)}</span>
              <span class="ticon" aria-hidden="true">
                <FileIcon type="folder" />
              </span>
@@ -2411,13 +2487,13 @@ function headerLabel(key: SortKey): string {
                   data-row-path={row.path}
                   draggable={selected.has(row.path)}
                    onclick={(e) => onRowClick(e, row)}
-                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isImageFile(row.name)) { selectOnly(row.path); openImagePreview(row); } else if (isTextFile(row.name)) { selectOnly(row.path); openTextPreview(row); } }}
+                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isArchiveFile(row.name)) { selectOnly(row.path); openArchivePreview(row.path, row.name); } else if (isImageFile(row.name)) { selectOnly(row.path); openImagePreview(row); } else if (isTextFile(row.name)) { selectOnly(row.path); openTextPreview(row); } }}
                    ondragstart={(e) => onRowDragStart(e, row)}
                    oncontextmenu={(e) => onRowContextMenu(e, row)}
                 >
                   <td class="name">
                     <span class="fg" aria-hidden="true">
-                      <FileIcon type={row.type === 'dir' ? 'folder' : isImageFile(row.name) ? 'image' : (isTextFile(row.name) ? 'text' : 'doc')} name={row.name} />
+                      <FileIcon type={row.type === 'dir' ? 'folder' : isArchiveFile(row.name) ? 'archive' : (isImageFile(row.name) ? 'image' : (isTextFile(row.name) ? 'text' : 'doc'))} name={row.name} />
                     </span>
                     <span class="rname">{row.name}</span>
                   </td>
@@ -2456,6 +2532,12 @@ function headerLabel(key: SortKey): string {
 {#if infoOpen}
     <Portal>
       <InfoDialog items={infoItems ?? []} onClose={closeInfo} />
+    </Portal>
+  {/if}
+
+  {#if archivePreviewOpen}
+    <Portal>
+      <ArchivePreviewDialog info={archivePreviewInfo!} loading={archivePreviewLoading} onClose={closeArchivePreview} />
     </Portal>
   {/if}
 
@@ -2932,10 +3014,10 @@ function headerLabel(key: SortKey): string {
     display: grid;
     place-items: center;
     flex: none;
-    width: 26px;
-    height: 24px;
+    width: 34px;
+    height: 31px;
     margin-top: -1px;
-    font-size: 14.3px;
+    font-size: 19px;
     line-height: 1;
     font-weight: 700;
     color: var(--text-muted);

@@ -85,6 +85,11 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	mux.Handle("POST /api/fs/save", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveFsSave(w, r, fsCfg)
 	})))
+	// Archive info: returns details about an archive file (zip, tar, tar.gz)
+	// including root-level file/folder list, counts, and sizes.
+	mux.Handle("POST /api/fs/archive-info", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveFsArchiveInfo(w, r, fsCfg)
+	})))
 
 	// Single-file download (tokenized): POST /api/downloads confines the selected
 	// path to the allowed roots, issues a one-time fixed-length token, and returns
@@ -163,6 +168,10 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	mux.Handle("GET /api/tasks/{id}", guard.Middleware(http.HandlerFunc(taskSrv.ServeTask)))
 	mux.Handle("POST /api/tasks/{id}/cancel", guard.Middleware(http.HandlerFunc(taskSrv.ServeCancel)))
 	mux.Handle("GET /api/events", guard.Middleware(http.HandlerFunc(taskSrv.ServeEvents)))
+
+	// robots.txt blocks every crawler from the site. It is served before the SPA
+	// catch-all (a more specific pattern wins, but this makes the intent explicit).
+	mux.HandleFunc("GET /robots.txt", serveRobots)
 
 	files := http.FileServer(http.FS(filetoaster.Assets))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
