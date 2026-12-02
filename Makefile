@@ -25,6 +25,7 @@ frontend:
 build: frontend
 	rm -rf server/frontend-build
 	cp -r client/frontend-build server/frontend-build
+	cp server/robots.txt server/frontend-build/robots.txt
 	cd server && go build -o bin/server ./cmd/server
 
 # Build the client and run the server.
@@ -51,6 +52,7 @@ test-server: stage-frontend
 stage-frontend: frontend
 	rm -rf server/frontend-build
 	cp -r client/frontend-build server/frontend-build
+	cp server/robots.txt server/frontend-build/robots.txt
 
 # Vet the Go source.
 vet:

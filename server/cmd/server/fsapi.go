@@ -10,6 +10,7 @@ import (
 
 	"filetoaster/internal/config"
 	"filetoaster/internal/fs"
+	"filetoaster/internal/fs/ops"
 )
 
 // fsConfig is the subset of the runtime config the fs handlers need. It is
@@ -306,6 +307,40 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 type fsSaveRequest struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+}
+
+// fsArchiveInfoRequest is the JSON body for an archive info POST.
+type fsArchiveInfoRequest struct {
+	Path string `json:"path"`
+}
+
+// serveFsArchiveInfo returns information about an archive file (zip, tar, tar.gz)
+// including the list of files and folders at the root level, counts, sizes, etc.
+func serveFsArchiveInfo(w http.ResponseWriter, r *http.Request, cfg fsConfig) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxFsRequestSize)
+	var req fsArchiveInfoRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
+		return
+	}
+	if req.Path == "" {
+		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
+		return
+	}
+
+	roots := fs.NewRoots(pathsOf(cfg)...)
+	info, err := ops.ArchiveInfoResolve(roots, req.Path)
+	if err != nil {
+		if errors.Is(err, ops.ArchiveInfoUnsupportedFormat) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		status, message := fsStatus(err)
+		writeError(w, status, message)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, info)
 }
 
 // serveFsSave saves content to a file, confined to the allowed roots.
