@@ -129,8 +129,11 @@ func readZipArchiveInfo(archive string) ([]ArchiveEntry, int64, int, int, int, i
 	// First pass: collect all entries to determine the top-level prefix
 	allEntries := make([]entryData, 0, len(zr.File))
 
+	// Track explicit directory names to avoid double-counting
+	explicitDirs := make(map[string]bool)
+
 	for _, zf := range zr.File {
-		if totalFiles+totalDirs >= maxEntries {
+		if totalFiles >= maxEntries || totalDirs >= maxEntries {
 			break
 		}
 		name := strings.TrimSuffix(zf.Name, "/")
@@ -139,6 +142,7 @@ func readZipArchiveInfo(archive string) ([]ArchiveEntry, int64, int, int, int, i
 
 		if isDir {
 			totalDirs++
+			explicitDirs[name] = true
 			allEntries = append(allEntries, entryData{name: name, isDir: true, modified: modified})
 		} else {
 			totalFiles++
@@ -156,18 +160,30 @@ func readZipArchiveInfo(archive string) ([]ArchiveEntry, int64, int, int, int, i
 		}
 	}
 
-	// Collect implied top-level directories from ALL nested paths
+	// Collect ALL implied directories from nested paths (not just top-level)
 	impliedDirs := make(map[string]bool)
 	for _, e := range allEntries {
 		if filepath.Dir(e.name) != "." {
-			// This is a nested entry, extract its first path component
-			firstSlash := strings.Index(e.name, "/")
-			if firstSlash > 0 {
-				impliedDir := e.name[:firstSlash]
-				impliedDirs[impliedDir] = true
+			// This is a nested entry, extract all directory components
+			dirPath := filepath.Dir(e.name)
+			parts := strings.Split(dirPath, "/")
+			var currentPath string
+			for i, part := range parts {
+				if i == 0 {
+					currentPath = part
+				} else {
+					currentPath = currentPath + "/" + part
+				}
+				// Only add if not already an explicit directory
+				if !explicitDirs[currentPath] {
+					impliedDirs[currentPath] = true
+				}
 			}
 		}
 	}
+
+	// Add implied directories to totalDirs (they are real directories in the archive)
+	totalDirs += len(impliedDirs)
 
 	// Find common prefix (used when no root entries)
 	displayPrefix := ""
@@ -194,17 +210,20 @@ func readZipArchiveInfo(archive string) ([]ArchiveEntry, int64, int, int, int, i
 
 	// Add implied directories (top-level directories that contain nested files)
 	for impliedDir := range impliedDirs {
-		// Don't add if we already have this as an explicit root-level directory
-		found := false
-		for _, e := range entries {
-			if e.Name == impliedDir && e.IsDir {
-				found = true
-				break
+		// Only add to display if it's a top-level directory (no slash in path)
+		if !strings.Contains(impliedDir, "/") {
+			// Don't add if we already have this as an explicit root-level directory
+			found := false
+			for _, e := range entries {
+				if e.Name == impliedDir && e.IsDir {
+					found = true
+					break
+				}
 			}
-		}
-		if !found {
-			rootDirs++
-			entries = append(entries, ArchiveEntry{Name: impliedDir, IsDir: true, Modified: ""})
+			if !found {
+				rootDirs++
+				entries = append(entries, ArchiveEntry{Name: impliedDir, IsDir: true, Modified: ""})
+			}
 		}
 	}
 
@@ -263,8 +282,11 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 	// First pass: collect all entries to determine the top-level prefix
 	allEntries := make([]entryData, 0)
 
+	// Track explicit directory names to avoid double-counting
+	explicitDirs := make(map[string]bool)
+
 	for {
-		if totalFiles+totalDirs >= maxEntries {
+		if totalFiles >= maxEntries || totalDirs >= maxEntries {
 			break
 		}
 		hdr, err := tr.Next()
@@ -280,6 +302,7 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 			totalDirs++
 			name := strings.TrimSuffix(hdr.Name, "/")
 			modified := hdr.ModTime.Format("2006-01-02 15:04:05")
+			explicitDirs[name] = true
 			allEntries = append(allEntries, entryData{name: name, isDir: true, modified: modified})
 		case tar.TypeReg, tar.TypeRegA:
 			totalFiles++
@@ -301,18 +324,30 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 		}
 	}
 
-	// Collect implied top-level directories from ALL nested paths
+	// Collect ALL implied directories from nested paths (not just top-level)
 	impliedDirs := make(map[string]bool)
 	for _, e := range allEntries {
 		if filepath.Dir(e.name) != "." {
-			// This is a nested entry, extract its first path component
-			firstSlash := strings.Index(e.name, "/")
-			if firstSlash > 0 {
-				impliedDir := e.name[:firstSlash]
-				impliedDirs[impliedDir] = true
+			// This is a nested entry, extract all directory components
+			dirPath := filepath.Dir(e.name)
+			parts := strings.Split(dirPath, "/")
+			var currentPath string
+			for i, part := range parts {
+				if i == 0 {
+					currentPath = part
+				} else {
+					currentPath = currentPath + "/" + part
+				}
+				// Only add if not already an explicit directory
+				if !explicitDirs[currentPath] {
+					impliedDirs[currentPath] = true
+				}
 			}
 		}
 	}
+
+	// Add implied directories to totalDirs (they are real directories in the archive)
+	totalDirs += len(impliedDirs)
 
 	// Find common prefix (used when no root entries)
 	displayPrefix := ""
@@ -339,17 +374,20 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 
 	// Add implied directories (top-level directories that contain nested files)
 	for impliedDir := range impliedDirs {
-		// Don't add if we already have this as an explicit root-level directory
-		found := false
-		for _, e := range entries {
-			if e.Name == impliedDir && e.IsDir {
-				found = true
-				break
+		// Only add to display if it's a top-level directory (no slash in path)
+		if !strings.Contains(impliedDir, "/") {
+			// Don't add if we already have this as an explicit root-level directory
+			found := false
+			for _, e := range entries {
+				if e.Name == impliedDir && e.IsDir {
+					found = true
+					break
+				}
 			}
-		}
-		if !found {
-			rootDirs++
-			entries = append(entries, ArchiveEntry{Name: impliedDir, IsDir: true, Modified: ""})
+			if !found {
+				rootDirs++
+				entries = append(entries, ArchiveEntry{Name: impliedDir, IsDir: true, Modified: ""})
+			}
 		}
 	}
 
