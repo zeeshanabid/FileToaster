@@ -81,6 +81,12 @@
         <span class="stat-val">{info.format.toUpperCase()}</span>
         <span class="stat-label">Format</span>
       </div>
+      {#if info.truncated}
+      <div class="stat truncated">
+        <span class="stat-val">10,000+</span>
+        <span class="stat-label">Totals truncated</span>
+      </div>
+      {/if}
     </div>
 
     <div class="items">

@@ -225,4 +225,28 @@ describe('ArchivePreviewDialog', () => {
 
     expect(getByText('TAR')).toBeInTheDocument();
   });
+
+  it('shows truncated indicator when archive is truncated', () => {
+    const info = createMockArchiveInfo({ truncated: true });
+    const { getByText, queryByText } = render(ArchivePreviewDialog, { info, loading: false, onClose });
+
+    expect(getByText('10,000+')).toBeInTheDocument();
+    expect(getByText('Totals truncated')).toBeInTheDocument();
+  });
+
+  it('does not show truncated indicator when not truncated', () => {
+    const info = createMockArchiveInfo({ truncated: false });
+    const { queryByText } = render(ArchivePreviewDialog, { info, loading: false, onClose });
+
+    expect(queryByText('10,000+')).not.toBeInTheDocument();
+    expect(queryByText('Totals truncated')).not.toBeInTheDocument();
+  });
+
+  it('does not show truncated indicator when truncated is undefined', () => {
+    const info = createMockArchiveInfo({});
+    const { queryByText } = render(ArchivePreviewDialog, { info, loading: false, onClose });
+
+    expect(queryByText('10,000+')).not.toBeInTheDocument();
+    expect(queryByText('Totals truncated')).not.toBeInTheDocument();
+  });
 });

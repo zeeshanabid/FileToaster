@@ -419,6 +419,7 @@ export interface ArchiveInfo {
   totalFiles: number;
   totalDirs: number;
   entries: ArchiveEntry[];
+  truncated?: boolean;
 }
 
 // fetchArchiveInfo gets information about an archive file (zip, tar, tar.gz)

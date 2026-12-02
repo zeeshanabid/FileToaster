@@ -38,6 +38,15 @@ type ArchiveInfo struct {
 	TotalFiles       int            `json:"totalFiles"`
 	TotalDirs        int            `json:"totalDirs"`
 	Entries          []ArchiveEntry `json:"entries"`
+	Truncated        bool           `json:"truncated"`
+}
+
+// entryData is used internally for collecting archive entries during analysis.
+type entryData struct {
+	name     string
+	isDir    bool
+	size     int64
+	modified string
 }
 
 func ArchiveInfoResolve(roots *fs.Roots, path string) (*ArchiveInfo, error) {
@@ -77,6 +86,8 @@ func ArchiveInfoResolve(roots *fs.Roots, path string) (*ArchiveInfo, error) {
 		return nil, err
 	}
 
+	truncated := totalFiles+totalDirs >= 10000
+
 	return &ArchiveInfo{
 		Path:          archive,
 		Name:          filepath.Base(archive),
@@ -88,6 +99,7 @@ func ArchiveInfoResolve(roots *fs.Roots, path string) (*ArchiveInfo, error) {
 		TotalFiles:    totalFiles,
 		TotalDirs:     totalDirs,
 		Entries:       entries,
+		Truncated:     truncated,
 	}, nil
 }
 
@@ -107,30 +119,108 @@ func readZipArchiveInfo(archive string) ([]ArchiveEntry, int64, int, int, int, i
 		return nil, 0, 0, 0, 0, 0, err
 	}
 
-	var entries []ArchiveEntry
+	const maxEntries = 10000
+
+	entries := make([]ArchiveEntry, 0)
 	var estimatedSize int64
 	var totalFiles, totalDirs int
 	var rootFiles, rootDirs int
 
+	// First pass: collect all entries to determine the top-level prefix
+	allEntries := make([]entryData, 0, len(zr.File))
+
 	for _, zf := range zr.File {
+		if totalFiles+totalDirs >= maxEntries {
+			break
+		}
 		name := strings.TrimSuffix(zf.Name, "/")
-		dir := filepath.Dir(name)
-		isRootLevel := dir == "."
+		isDir := strings.HasSuffix(zf.Name, "/")
 		modified := zf.Modified.Format("2006-01-02 15:04:05")
 
-		if strings.HasSuffix(zf.Name, "/") {
+		if isDir {
 			totalDirs++
+			allEntries = append(allEntries, entryData{name: name, isDir: true, modified: modified})
+		} else {
+			totalFiles++
+			estimatedSize += int64(zf.UncompressedSize64)
+			allEntries = append(allEntries, entryData{name: name, isDir: false, size: int64(zf.UncompressedSize64), modified: modified})
+		}
+	}
+
+	// Determine if there are any root-level entries
+	hasRootEntry := false
+	for _, e := range allEntries {
+		if filepath.Dir(e.name) == "." {
+			hasRootEntry = true
+			break
+		}
+	}
+
+	// Collect implied top-level directories from ALL nested paths
+	impliedDirs := make(map[string]bool)
+	for _, e := range allEntries {
+		if filepath.Dir(e.name) != "." {
+			// This is a nested entry, extract its first path component
+			firstSlash := strings.Index(e.name, "/")
+			if firstSlash > 0 {
+				impliedDir := e.name[:firstSlash]
+				impliedDirs[impliedDir] = true
+			}
+		}
+	}
+
+	// Find common prefix (used when no root entries)
+	displayPrefix := ""
+	if !hasRootEntry {
+		displayPrefix = findDisplayPrefix(allEntries)
+	}
+
+	// Second pass: filter entries for display level (actual root-level entries)
+	for _, e := range allEntries {
+		isRootLevel := filepath.Dir(e.name) == "."
+
+		if e.isDir {
 			if isRootLevel {
 				rootDirs++
-				entries = append(entries, ArchiveEntry{Name: name, IsDir: true, Modified: modified})
+				entries = append(entries, ArchiveEntry{Name: e.name, IsDir: true, Modified: e.modified})
 			}
-			continue
+		} else {
+			if isRootLevel {
+				rootFiles++
+				entries = append(entries, ArchiveEntry{Name: e.name, Size: e.size, IsDir: false, Modified: e.modified})
+			}
 		}
-		totalFiles++
-		estimatedSize += int64(zf.UncompressedSize64)
-		if isRootLevel {
-			rootFiles++
-			entries = append(entries, ArchiveEntry{Name: name, Size: int64(zf.UncompressedSize64), IsDir: false, Modified: modified})
+	}
+
+	// Add implied directories (top-level directories that contain nested files)
+	for impliedDir := range impliedDirs {
+		// Don't add if we already have this as an explicit root-level directory
+		found := false
+		for _, e := range entries {
+			if e.Name == impliedDir && e.IsDir {
+				found = true
+				break
+			}
+		}
+		if !found {
+			rootDirs++
+			entries = append(entries, ArchiveEntry{Name: impliedDir, IsDir: true, Modified: ""})
+		}
+	}
+
+	// If no root entries but we found a common prefix, add it as root-level entry
+	if !hasRootEntry && displayPrefix != "" {
+		topLevelDir := strings.TrimSuffix(displayPrefix, "/")
+		found := false
+		for _, e := range entries {
+			if e.Name == topLevelDir && e.IsDir {
+				found = true
+				break
+			}
+		}
+		if !found {
+			rootDirs++
+			entries = append(entries, ArchiveEntry{Name: topLevelDir, IsDir: true, Modified: ""})
 		}
 	}
 
@@ -163,12 +253,20 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 
 	tr := tar.NewReader(r)
 
-	var entries []ArchiveEntry
+	const maxEntries = 10000
+
+	entries := make([]ArchiveEntry, 0)
 	var estimatedSize int64
 	var totalFiles, totalDirs int
 	var rootFiles, rootDirs int
 
+	// First pass: collect all entries to determine the top-level prefix
+	allEntries := make([]entryData, 0)
+
 	for {
+		if totalFiles+totalDirs >= maxEntries {
+			break
+		}
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -181,20 +279,93 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 		case tar.TypeDir:
 			totalDirs++
 			name := strings.TrimSuffix(hdr.Name, "/")
-			if filepath.Dir(name) == "." {
-				rootDirs++
-				entries = append(entries, ArchiveEntry{Name: name, IsDir: true, Modified: hdr.ModTime.Format("2006-01-02 15:04:05")})
-			}
+			modified := hdr.ModTime.Format("2006-01-02 15:04:05")
+			allEntries = append(allEntries, entryData{name: name, isDir: true, modified: modified})
 		case tar.TypeReg, tar.TypeRegA:
 			totalFiles++
 			estimatedSize += hdr.Size
 			name := strings.TrimSuffix(hdr.Name, "/")
-			if filepath.Dir(name) == "." {
-				rootFiles++
-				entries = append(entries, ArchiveEntry{Name: name, Size: hdr.Size, IsDir: false, Modified: hdr.ModTime.Format("2006-01-02 15:04:05")})
-			}
+			modified := hdr.ModTime.Format("2006-01-02 15:04:05")
+			allEntries = append(allEntries, entryData{name: name, isDir: false, size: hdr.Size, modified: modified})
 		default:
 			// Skip non-regular, non-directory entries
+		}
+	}
+
+	// Determine if there are any root-level entries
+	hasRootEntry := false
+	for _, e := range allEntries {
+		if filepath.Dir(e.name) == "." {
+			hasRootEntry = true
+			break
+		}
+	}
+
+	// Collect implied top-level directories from ALL nested paths
+	impliedDirs := make(map[string]bool)
+	for _, e := range allEntries {
+		if filepath.Dir(e.name) != "." {
+			// This is a nested entry, extract its first path component
+			firstSlash := strings.Index(e.name, "/")
+			if firstSlash > 0 {
+				impliedDir := e.name[:firstSlash]
+				impliedDirs[impliedDir] = true
+			}
+		}
+	}
+
+	// Find common prefix (used when no root entries)
+	displayPrefix := ""
+	if !hasRootEntry {
+		displayPrefix = findDisplayPrefix(allEntries)
+	}
+
+	// Second pass: filter entries for display level (actual root-level entries)
+	for _, e := range allEntries {
+		isRootLevel := filepath.Dir(e.name) == "."
+
+		if e.isDir {
+			if isRootLevel {
+				rootDirs++
+				entries = append(entries, ArchiveEntry{Name: e.name, IsDir: true, Modified: e.modified})
+			}
+		} else {
+			if isRootLevel {
+				rootFiles++
+				entries = append(entries, ArchiveEntry{Name: e.name, Size: e.size, IsDir: false, Modified: e.modified})
+			}
+		}
+	}
+
+	// Add implied directories (top-level directories that contain nested files)
+	for impliedDir := range impliedDirs {
+		// Don't add if we already have this as an explicit root-level directory
+		found := false
+		for _, e := range entries {
+			if e.Name == impliedDir && e.IsDir {
+				found = true
+				break
+			}
+		}
+		if !found {
+			rootDirs++
+			entries = append(entries, ArchiveEntry{Name: impliedDir, IsDir: true, Modified: ""})
+		}
+	}
+
+	// If no root entries but we found a common prefix, add it as root-level entry
+	if !hasRootEntry && displayPrefix != "" {
+		topLevelDir := strings.TrimSuffix(displayPrefix, "/")
+		found := false
+		for _, e := range entries {
+			if e.Name == topLevelDir && e.IsDir {
+				found = true
+				break
+			}
+		}
+		if !found {
+			rootDirs++
+			entries = append(entries, ArchiveEntry{Name: topLevelDir, IsDir: true, Modified: ""})
 		}
 	}
 
@@ -206,4 +377,46 @@ func readTarArchiveInfo(archive string, gzipped bool) ([]ArchiveEntry, int64, in
 	})
 
 	return entries, estimatedSize, totalFiles, totalDirs, rootFiles, rootDirs, nil
+}
+
+// findDisplayPrefix finds the first-level directory that contains all entries.
+// Returns the prefix with trailing slash (e.g., "pkg/"), or "" for root level.
+func findDisplayPrefix(allEntries []entryData) string {
+	if len(allEntries) == 0 {
+		return ""
+	}
+
+	// Check if any entry is at root level
+	hasRootEntry := false
+	for _, e := range allEntries {
+		if filepath.Dir(e.name) == "." {
+			hasRootEntry = true
+			break
+		}
+	}
+	if hasRootEntry {
+		return ""
+	}
+
+	// Find the first path component of the first entry
+	firstEntry := allEntries[0].name
+	firstSlash := strings.Index(firstEntry, "/")
+	if firstSlash < 0 {
+		return ""
+	}
+	firstComponent := firstEntry[:firstSlash]
+
+	// Verify ALL entries share this first component
+	for _, e := range allEntries[1:] {
+		eFirstSlash := strings.Index(e.name, "/")
+		if eFirstSlash < 0 {
+			return ""
+		}
+		if e.name[:eFirstSlash] != firstComponent {
+			return ""
+		}
+	}
+
+	// Return the first component with trailing slash
+	return firstComponent + "/"
 }
