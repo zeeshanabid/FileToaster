@@ -10,12 +10,13 @@
   import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
   import ChangePassword from '$lib/components/ChangePassword.svelte';
   import ShortcutsOverlay from '$lib/components/ShortcutsOverlay.svelte';
-  import { windows } from '$lib/store/windows';
-  import { auth, login, checkSession } from '$lib/store/auth';
-  import { uploadManager } from '$lib/fs/upload';
-  import { fetchUploadConfig } from '$lib/fs/api';
-  import { cancelAllRunningSearches } from '$lib/store/search';
-  import { showTaskToast } from '$lib/store/notifications';
+import { windows } from '$lib/store/windows';
+import { auth, login, checkSession } from '$lib/store/auth';
+import { uploadManager } from '$lib/fs/upload';
+import { fetchUploadConfig, getPreviewConfig } from '$lib/fs/api';
+import { setPreviewConfig } from '$lib/store/preview';
+import { cancelAllRunningSearches } from '$lib/store/search';
+import { showTaskToast } from '$lib/store/notifications';
 
   type LoginDetail = { username: string; password: string };
   async function handleLogin(event: CustomEvent<LoginDetail>) {
@@ -53,11 +54,18 @@
       // UploadManager so file slicing and the global concurrency limit match
       // the server (and stay within the limits that avoid upload failures).
       fetchUploadConfig()
-        .then(({ uploadChunkSize, maxConcurrentChunkUploads }) => {
+        .then(({ uploadChunkSize, maxConcurrentChunkUploads, previewTextExtensions, previewImageExtensions }) => {
           uploadManager.configure({
             chunkSize: uploadChunkSize,
             maxConcurrent: maxConcurrentChunkUploads
           });
+          // Set preview config for file type checking across components
+          setPreviewConfig(getPreviewConfig({
+            uploadChunkSize,
+            maxConcurrentChunkUploads,
+            previewTextExtensions,
+            previewImageExtensions,
+          }));
         })
         .catch(() => {
           // A missing/unreachable config falls back to the manager defaults.

@@ -65,17 +65,21 @@ type uploadDeps struct {
 	// chunkSize is the fixed per-file chunk size the server advertises; 0 means
 	// the built-in default. maxConcurrentChunks caps how many chunks a client
 	// uploads at once (a global limit), to bound simultaneous requests.
-	chunkSize     int64
-	maxConcurrent int
+	chunkSize        int64
+	maxConcurrent    int
+	previewTextExts  []string
+	previewImageExts []string
 }
 
 // ServerOptions configures the optional upload handlers on a Server.
 type ServerOptions struct {
-	tmpDir        string
-	sessions      *upload.Registry
-	roots         func() *fs.Roots
-	chunkSize     int64
-	maxConcurrent int
+	tmpDir           string
+	sessions         *upload.Registry
+	roots            func() *fs.Roots
+	chunkSize        int64
+	maxConcurrent    int
+	previewTextExts  []string
+	previewImageExts []string
 }
 
 // ServerOption configures an optional part of a Server.
@@ -89,6 +93,14 @@ func WithUploadStaging(tmpDir string, sessions *upload.Registry, roots func() *f
 		o.tmpDir = tmpDir
 		o.sessions = sessions
 		o.roots = roots
+	}
+}
+
+// WithPreviewExtensions sets the previewable file extensions advertised via ServeConfig.
+func WithPreviewExtensions(textExts, imageExts []string) ServerOption {
+	return func(o *ServerOptions) {
+		o.previewTextExts = textExts
+		o.previewImageExts = imageExts
 	}
 }
 
@@ -110,7 +122,15 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 	for _, opt := range opts {
 		opt(o)
 	}
-	return &Server{svc: svc, logger: logger, up: uploadDeps{tmpDir: o.tmpDir, sessions: o.sessions, roots: o.roots, chunkSize: o.chunkSize, maxConcurrent: o.maxConcurrent}}
+	return &Server{svc: svc, logger: logger, up: uploadDeps{
+		tmpDir:           o.tmpDir,
+		sessions:         o.sessions,
+		roots:            o.roots,
+		chunkSize:        o.chunkSize,
+		maxConcurrent:    o.maxConcurrent,
+		previewTextExts:  o.previewTextExts,
+		previewImageExts: o.previewImageExts,
+	}}
 }
 
 type copyRequest struct {
@@ -643,8 +663,10 @@ func (s *Server) ServeUploadResume(w http.ResponseWriter, r *http.Request) {
 // serverConfigResponse is the upload sizing the server advertises so the client
 // slices files and limits concurrency consistently (see GET /api/config).
 type serverConfigResponse struct {
-	UploadChunkSize     int64 `json:"uploadChunkSize"`
-	MaxConcurrentChunks int   `json:"maxConcurrentChunkUploads"`
+	UploadChunkSize        int64    `json:"uploadChunkSize"`
+	MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
+	PreviewTextExtensions  []string `json:"previewTextExtensions,omitempty"`
+	PreviewImageExtensions []string `json:"previewImageExtensions,omitempty"`
 }
 
 // ServeConfig returns the upload sizing the client should use: the fixed per-file
@@ -661,8 +683,10 @@ func (s *Server) ServeConfig(w http.ResponseWriter, r *http.Request) {
 		maxConcurrent = 1
 	}
 	writeJSON(w, http.StatusOK, serverConfigResponse{
-		UploadChunkSize:     chunkSize,
-		MaxConcurrentChunks: maxConcurrent,
+		UploadChunkSize:        chunkSize,
+		MaxConcurrentChunks:    maxConcurrent,
+		PreviewTextExtensions:  s.up.previewTextExts,
+		PreviewImageExtensions: s.up.previewImageExts,
 	})
 }
 

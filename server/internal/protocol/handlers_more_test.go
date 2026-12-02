@@ -999,6 +999,122 @@ func TestServeConfigDefaults(t *testing.T) {
 	}
 }
 
+// --- ServeConfig preview extensions tests ---
+
+func TestServeConfigPreviewExtensions(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	// Use the same preview extensions as the main server
+	textExts := []string{"txt", "md", "json", "go"}
+	imageExts := []string{"jpg", "png", "gif"}
+
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+		WithPreviewExtensions(textExts, imageExts),
+	)
+
+	rec := httptest.NewRecorder()
+	srv.ServeConfig(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var cfg struct {
+		UploadChunkSize        int64    `json:"uploadChunkSize"`
+		MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
+		PreviewTextExtensions  []string `json:"previewTextExtensions"`
+		PreviewImageExtensions []string `json:"previewImageExtensions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	// Verify preview extensions are returned
+	if len(cfg.PreviewTextExtensions) != len(textExts) {
+		t.Errorf("PreviewTextExtensions length = %d, want %d", len(cfg.PreviewTextExtensions), len(textExts))
+	}
+	if len(cfg.PreviewImageExtensions) != len(imageExts) {
+		t.Errorf("PreviewImageExtensions length = %d, want %d", len(cfg.PreviewImageExtensions), len(imageExts))
+	}
+
+	// Check specific extensions
+	for _, ext := range textExts {
+		found := false
+		for _, e := range cfg.PreviewTextExtensions {
+			if e == ext {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected text extension %q not found", ext)
+		}
+	}
+	for _, ext := range imageExts {
+		found := false
+		for _, e := range cfg.PreviewImageExtensions {
+			if e == ext {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected image extension %q not found", ext)
+		}
+	}
+}
+
+func TestServeConfigPreviewExtensionsEmpty(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	// No preview extensions provided
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+	)
+
+	rec := httptest.NewRecorder()
+	srv.ServeConfig(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var cfg struct {
+		PreviewTextExtensions  []string `json:"previewTextExtensions"`
+		PreviewImageExtensions []string `json:"previewImageExtensions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	// Should be empty (omitempty) or empty slices
+	if cfg.PreviewTextExtensions == nil {
+		// omitempty means field is omitted, which is fine
+	} else if len(cfg.PreviewTextExtensions) != 0 {
+		t.Errorf("PreviewTextExtensions should be empty, got %v", cfg.PreviewTextExtensions)
+	}
+	if cfg.PreviewImageExtensions == nil {
+		// omitempty means field is omitted
+	} else if len(cfg.PreviewImageExtensions) != 0 {
+		t.Errorf("PreviewImageExtensions should be empty, got %v", cfg.PreviewImageExtensions)
+	}
+}
+
 // --- Helper function tests ---
 
 func TestCleanRelPath(t *testing.T) {

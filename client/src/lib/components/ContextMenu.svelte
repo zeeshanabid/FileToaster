@@ -1,6 +1,9 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
+import { get } from 'svelte/store';
+import { previewConfigStore } from '$lib/store/preview';
 import { isArchiveFile } from '$lib/fs/archive';
+import { isTextFile, isImageFile } from '$lib/fs/api';
 
 type MenuKind = 'empty' | 'file' | 'folder' | 'multi';
 
@@ -18,17 +21,8 @@ interface MenuSeparator {
   type: 'sep';
 }
 
-// Check if a file is an image by extension
-  function isImageFile(name: string): boolean {
-    const ext = name.toLowerCase().split('.').pop();
-    return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl'].includes(ext ?? '');
-  }
-
-  // Check if a file is a text file by extension
-  function isTextFile(name: string): boolean {
-    const ext = name.toLowerCase().split('.').pop();
-    return ['txt', 'md', 'log', 'json', 'yaml', 'yml', 'xml', 'csv', 'html', 'htm', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'hpp', 'sh', 'bash', 'zsh', 'fish', 'toml', 'ini', 'cfg', 'conf', 'properties', 'sql', 'php', 'rb', 'pl', 'lua', 'vim', 'dockerfile', 'gitignore', 'gitattributes', 'editorconfig', 'env', 'eslintrc', 'prettierrc', 'babelrc', 'stylelintrc', 'markdown', 'rst', 'tex', 'adoc', 'asciidoc'].includes(ext ?? '');
-  }
+  // Preview config from server (for consistent file type checking)
+  const previewConfig = $derived(get(previewConfigStore));
 
   let {
     open = false,
@@ -141,16 +135,16 @@ interface MenuSeparator {
   const canPasteHere = $derived(canPaste && (kind === 'empty' || kind === 'folder'));
   const canOpen = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
   const canOpenInNewWindow = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
-  const canOpenImage = $derived(single !== null && single.type === 'file' && isImageFile(single.name));
+  const canOpenImage = $derived(!!(single !== null && single.type === 'file' && previewConfig && isImageFile(single.name, previewConfig)));
   const canGoUpHere = $derived(kind === 'empty' && canGoUp);
   const canTruncate = $derived(selection.length > 0 && selection.every((s) => s.type === 'file'));
   // "Open containing directory" is only meaningful for a search result, where
   // the shown item lives in a folder other than the one the window has open.
   const canOpenContainingDir = $derived(kind !== 'empty' && searchActive && selection.length > 0);
   // Preview is enabled for a single selected image file
-  const canPreview = $derived(single !== null && single.type === 'file' && isImageFile(single.name));
+  const canPreview = $derived(!!(single !== null && single.type === 'file' && previewConfig && isImageFile(single.name, previewConfig)));
   // Preview is enabled for a single selected text file
-  const canPreviewText = $derived(single !== null && single.type === 'file' && isTextFile(single.name));
+  const canPreviewText = $derived(!!(single !== null && single.type === 'file' && previewConfig && isTextFile(single.name, previewConfig)));
   // Preview archive is enabled for a single selected archive file (zip/tar/tar.gz)
   const canPreviewArchive = $derived(canDownload && single !== null && isArchiveFile(single.name));
 

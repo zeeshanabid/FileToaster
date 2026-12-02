@@ -143,6 +143,7 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	taskSrv := protocol.NewServer(taskService, logger,
 		protocol.WithUploadStaging(cfg.TMPDir, sessions, roots),
 		protocol.WithUploadSizing(cfg.UploadChunkSizeBytes(), cfg.UploadMaxConcurrentChunks),
+		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions()),
 	)
 	mux.Handle("POST /api/copy", guard.Middleware(http.HandlerFunc(taskSrv.ServeCopy)))
 	mux.Handle("POST /api/move", guard.Middleware(http.HandlerFunc(taskSrv.ServeMove)))

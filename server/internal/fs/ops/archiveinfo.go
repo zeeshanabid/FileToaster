@@ -28,17 +28,17 @@ type ArchiveEntry struct {
 }
 
 type ArchiveInfo struct {
-	Path             string         `json:"path"`
-	Name             string         `json:"name"`
-	Format           string         `json:"format"`
-	ArchiveSize      int64          `json:"archiveSize"`
-	EstimatedSize    int64          `json:"estimatedSize"`
-	RootFiles        int            `json:"rootFiles"`
-	RootDirs         int            `json:"rootDirs"`
-	TotalFiles       int            `json:"totalFiles"`
-	TotalDirs        int            `json:"totalDirs"`
-	Entries          []ArchiveEntry `json:"entries"`
-	Truncated        bool           `json:"truncated"`
+	Path          string         `json:"path"`
+	Name          string         `json:"name"`
+	Format        string         `json:"format"`
+	ArchiveSize   int64          `json:"archiveSize"`
+	EstimatedSize int64          `json:"estimatedSize"`
+	RootFiles     int            `json:"rootFiles"`
+	RootDirs      int            `json:"rootDirs"`
+	TotalFiles    int            `json:"totalFiles"`
+	TotalDirs     int            `json:"totalDirs"`
+	Entries       []ArchiveEntry `json:"entries"`
+	Truncated     bool           `json:"truncated"`
 }
 
 // entryData is used internally for collecting archive entries during analysis.
