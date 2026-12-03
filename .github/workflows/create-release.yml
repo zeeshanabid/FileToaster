@@ -95,6 +95,11 @@ jobs:
           echo "New version: $NEW_VERSION"
           echo "Major version tag: v$MAJOR_VERSION"
 
+      - name: Generate version file for frontend
+        run: |
+          echo "${{ steps.version.outputs.version }}" > client/version.txt
+          echo "Version written to client/version.txt: $(cat client/version.txt)"
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:

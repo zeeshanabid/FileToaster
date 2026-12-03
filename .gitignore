@@ -39,6 +39,7 @@ server/bin/
 
 # Frontend node dependencies (regenerate with `npm ci` from package-lock.json)
 client/node_modules/
+client/version.txt
 
 # SvelteKit generated workspace/dev output (regenerate with `npm run build`)
 client/.svelte-kit/
