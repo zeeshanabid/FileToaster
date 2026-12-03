@@ -31,5 +31,12 @@ COPY --from=builder /app/server/bin/filetoaster .
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+# Default port for health check
+ENV FILETOASTER_ADDR=":8080"
 EXPOSE 8080
+
+# Health check: uses FILETOASTER_ADDR env var
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD port=$(echo "$FILETOASTER_ADDR" | sed 's/.*://') && wget -q --spider "http://localhost:${port}/healthz" || exit 1
+
 ENTRYPOINT ["/entrypoint.sh"]
