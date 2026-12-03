@@ -103,6 +103,8 @@ import { formatSize, formatDate, getFileType } from '$lib/fs/format';
     window.addEventListener('keydown', onWindowKeydown);
     // Listen for reload events triggered by task completion
     window.addEventListener('filetoaster:reload', onReloadEvent as EventListener);
+    // Listen for navigation requests from preview windows
+    window.addEventListener('filetoaster:preview-navigate', onPreviewNavigate as EventListener);
   });
   onDestroy(() => {
     stop?.();
@@ -116,6 +118,7 @@ import { formatSize, formatDate, getFileType } from '$lib/fs/format';
     document.removeEventListener('click', dismissUploadMenu);
     window.removeEventListener('keydown', onWindowKeydown);
     window.removeEventListener('filetoaster:reload', onReloadEvent as EventListener);
+    window.removeEventListener('filetoaster:preview-navigate', onPreviewNavigate as EventListener);
   });
 
   // `tree` is an external cache; Svelte only re-renders when a $state changes.
@@ -585,8 +588,8 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
         // single folder target.
         void navigate(menuContextPath);
         break;
-      case 'preview-archive':
-        // Preview the contents of the selected archive file (zip/tar/tar.gz).
+      case 'open-archive':
+        // Open the selected archive file (zip/tar/tar.gz) to view its contents.
         if (selected.size === 1) {
           const target = entries.find((it) => selected.has(it.path));
           if (target) void openArchivePreview(target.path, target.name);
@@ -1815,6 +1818,19 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
     if (windowId !== winProp.id) return;
     if (win && isWithin(path, win.path)) {
       void reload(path);
+    }
+  }
+
+  // Handle navigation requests from preview windows (ArrowUp/ArrowDown)
+  function onPreviewNavigate(e: CustomEvent) {
+    const { parentWindowId, direction } = e.detail;
+    if (parentWindowId !== winProp.id) return;
+    if (!win) return;
+    // Reuse the existing cursor navigation logic
+    if (direction === -1) {
+      moveCursor(-1, false);
+    } else if (direction === 1) {
+      moveCursor(1, false);
     }
   }
 

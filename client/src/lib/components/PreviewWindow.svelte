@@ -158,6 +158,15 @@
       videoRef.currentTime = Math.min(videoRef.duration, videoRef.currentTime + 10);
       return;
     }
+    // ArrowUp/ArrowDown to navigate between images/videos in parent window
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && winProp.parentWindowId) {
+      e.preventDefault();
+      const direction = e.key === 'ArrowUp' ? -1 : 1;
+      window.dispatchEvent(new CustomEvent('filetoaster:preview-navigate', {
+        detail: { parentWindowId: winProp.parentWindowId, direction }
+      }));
+      return;
+    }
   }
 
   function isTextInputTarget(target: EventTarget | null): boolean {
@@ -224,7 +233,11 @@
   // Force video reload when mediaUrl changes for video type
   $effect(() => {
     if (mediaType === 'video' && mediaUrl && videoRef) {
-      videoRef.load();
+      try {
+        videoRef.load();
+      } catch {
+        // Ignore: jsdom doesn't implement load()
+      }
     }
   });
 
@@ -233,13 +246,21 @@
     if (node.src !== src) {
       node.src = src;
     }
-    node.load();
+    try {
+      node.load();
+    } catch {
+      // Ignore: jsdom doesn't implement load()
+    }
     
     return {
       update(newSrc: string) {
         if (node.src !== newSrc) {
           node.src = newSrc;
-          node.load();
+          try {
+            node.load();
+          } catch {
+            // Ignore: jsdom doesn't implement load()
+          }
         }
       }
     };
