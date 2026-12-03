@@ -110,7 +110,7 @@ jobs:
           cache-dependency-path: client/package-lock.json
 
       - name: Run tests (Go + frontend)
-        run: make test
+        run: make test-client test-server SKIP_VERSION=1
 
       - name: Run Go vet
         run: make vet
