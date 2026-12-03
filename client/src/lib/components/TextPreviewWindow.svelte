@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { derived } from 'svelte/store';
+  import { derived, get } from 'svelte/store';
   import {
     closeWindow,
     focusWindow,
@@ -10,8 +10,9 @@
     windows,
     type AppWindow
   } from '$lib/store/windows';
-  import { previewFile } from '$lib/fs/api';
+  import { previewFile, isTextFile } from '$lib/fs/api';
   import { basename } from '$lib/fs/paths';
+  import { previewConfigStore } from '$lib/store/preview';
 
   interface TextPreviewWindow extends AppWindow {
     previewToken?: string;
@@ -42,6 +43,9 @@
   // Status bar state
   let cursorLine = $state(1);
   let cursorColumn = $state(1);
+
+  // Preview config from server
+  const previewConfig = $derived.by(() => get(previewConfigStore));
 
   onMount(() => {
     stop = selection.subscribe((w) => {
@@ -217,7 +221,7 @@
   function onPreviewUpdate(e: CustomEvent) {
     const { windowId, path } = e.detail;
     if (windowId !== win?.parentWindowId) return;
-    if (win) {
+    if (win && previewConfig && isTextFile(path, previewConfig)) {
       loadContent(path);
     }
   }

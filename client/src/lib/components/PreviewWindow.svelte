@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
-  import { derived } from 'svelte/store';
+  import { onMount, onDestroy, tick } from 'svelte';
+  import { derived, get } from 'svelte/store';
   import {
     closeWindow,
-    displayName,
     focusWindow,
     isActiveWindow,
     toggleMinimize,
@@ -11,8 +10,9 @@
     windows,
     type AppWindow
   } from '$lib/store/windows';
-  import { previewFile } from '$lib/fs/api';
+  import { previewFile, isImageFile, isVideoFile } from '$lib/fs/api';
   import { basename } from '$lib/fs/paths';
+  import { previewConfigStore } from '$lib/store/preview';
 
   interface PreviewWindow extends AppWindow {
     previewToken?: string;
@@ -25,11 +25,16 @@
   const selection = derived(windows, ($all) => $all.find((w) => w.id === winProp.id) ?? null);
   let win = $state<PreviewWindow | null>(null);
   let stop: (() => void) | undefined;
-  let imageUrl = $state<string>('');
-  let imageLoaded = $state(false);
-  let imageError = $state<string | null>(null);
+  let mediaUrl = $state<string>('');
+  let mediaLoaded = $state(false);
+  let mediaError = $state<string | null>(null);
+  let mediaType = $state<'image' | 'video' | null>(null);
+  let videoRef: HTMLVideoElement | null = $state(null);
   let naturalWidth = $state(0);
   let naturalHeight = $state(0);
+
+  // Preview config from server
+  const previewConfig = $derived.by(() => get(previewConfigStore));
 
   onMount(() => {
     stop = selection.subscribe((w) => {
@@ -37,9 +42,8 @@
     });
     document.addEventListener('keydown', onWindowKeydown);
     window.addEventListener('filetoaster:preview-update', onPreviewUpdate as EventListener);
-    // Load initial image if we have a preview path
     if (winProp.previewPath) {
-      loadImage(winProp.previewPath);
+      loadMedia(winProp.previewPath);
     }
   });
 
@@ -107,7 +111,6 @@
     dragging = false;
     resizing = false;
     removeMoveListeners();
-    // Persist window geometry
     if (win) {
       updateWindow(win.id, { x: pos?.x ?? winProp.x, y: pos?.y ?? winProp.y, width: size.width, height: size.height });
     }
@@ -134,6 +137,27 @@
       close();
       return;
     }
+    // Space to play/pause video
+    if (e.key === ' ' && mediaType === 'video' && videoRef) {
+      e.preventDefault();
+      if (videoRef.paused) {
+        videoRef.play();
+      } else {
+        videoRef.pause();
+      }
+      return;
+    }
+    // Arrow keys to seek video
+    if (e.key === 'ArrowLeft' && mediaType === 'video' && videoRef) {
+      e.preventDefault();
+      videoRef.currentTime = Math.max(0, videoRef.currentTime - 10);
+      return;
+    }
+    if (e.key === 'ArrowRight' && mediaType === 'video' && videoRef) {
+      e.preventDefault();
+      videoRef.currentTime = Math.min(videoRef.duration, videoRef.currentTime + 10);
+      return;
+    }
   }
 
   function isTextInputTarget(target: EventTarget | null): boolean {
@@ -155,32 +179,70 @@
     }
   }
 
-  // Load image via preview token
-  async function loadImage(path: string) {
-    if (!win) return;
-    imageError = null;
-    imageLoaded = false;
+  // Load media via preview token
+  async function loadMedia(path: string) {
+    // Use win if available, otherwise fall back to winProp
+    const currentWin = win ?? winProp;
+    if (!currentWin) return;
+    mediaError = null;
+    mediaLoaded = false;
     try {
       const token = await previewFile(path);
-      imageUrl = '/preview/' + token;
-      win.previewToken = token;
-      win.previewPath = path;
-      updateWindow(win.id, { previewToken: token, previewPath: path });
+      mediaUrl = '/preview/' + token;
+      currentWin.previewToken = token;
+      currentWin.previewPath = path;
+      updateWindow(currentWin.id, { previewToken: token, previewPath: path });
+      // Determine media type from path using preview config
+      if (previewConfig && isVideoFile(path, previewConfig)) {
+        mediaType = 'video';
+      } else {
+        mediaType = 'image';
+      }
     } catch (err) {
-      imageError = err instanceof Error ? err.message : 'could not load image';
+      mediaError = err instanceof Error ? err.message : 'could not load media';
     }
   }
 
-  function onImageLoad(e: Event) {
-    const img = e.target as HTMLImageElement;
-    naturalWidth = img.naturalWidth;
-    naturalHeight = img.naturalHeight;
-    imageLoaded = true;
+  function onMediaLoad(e: Event) {
+    if (mediaType === 'image') {
+      const img = e.target as HTMLImageElement;
+      naturalWidth = img.naturalWidth;
+      naturalHeight = img.naturalHeight;
+    } else if (mediaType === 'video') {
+      const vid = e.target as HTMLVideoElement;
+      naturalWidth = vid.videoWidth;
+      naturalHeight = vid.videoHeight;
+    }
+    mediaLoaded = true;
   }
 
-  function onImageError() {
-    imageError = 'Failed to load image';
-    imageLoaded = false;
+  function onMediaError() {
+    mediaError = mediaType === 'video' ? 'Failed to load video' : 'Failed to load image';
+    mediaLoaded = false;
+  }
+
+  // Force video reload when mediaUrl changes for video type
+  $effect(() => {
+    if (mediaType === 'video' && mediaUrl && videoRef) {
+      videoRef.load();
+    }
+  });
+
+  // Action to ensure video loads when element is created or src changes
+  function videoAutoplay(node: HTMLVideoElement, src: string) {
+    if (node.src !== src) {
+      node.src = src;
+    }
+    node.load();
+    
+    return {
+      update(newSrc: string) {
+        if (node.src !== newSrc) {
+          node.src = newSrc;
+          node.load();
+        }
+      }
+    };
   }
 
   // Handle preview update events from parent window
@@ -188,12 +250,15 @@
     const { windowId, path } = e.detail;
     if (windowId !== win?.parentWindowId) return;
     if (win) {
-      loadImage(path);
+      // Only load if it's an image or video file
+      if (previewConfig && (isImageFile(path, previewConfig) || isVideoFile(path, previewConfig))) {
+        loadMedia(path);
+      }
     }
   }
 
-  // Title is the image name
-  let title = $derived(win?.previewPath ? basename(win.previewPath) : 'Image Preview');
+  // Title is the file name
+  let title = $derived((win?.previewPath ?? winProp?.previewPath) ? basename(win?.previewPath ?? winProp?.previewPath!) : 'Preview');
 </script>
 
 <div
@@ -236,34 +301,50 @@
   </header>
 
   <div class="window-content">
-    {#if imageError}
+    {#if mediaError}
       <div class="preview-error">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="48" height="48" aria-hidden="true">
           <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z" />
           <path d="M12 16v-4M12 8h.01" />
         </svg>
-        <p>{imageError}</p>
+        <p>{mediaError}</p>
       </div>
-    {:else if imageUrl}
-      <div class="preview-image-container">
-        <img
-          class="preview-image"
-          src={imageUrl}
-          alt={title}
-          onload={onImageLoad}
-          onerror={onImageError}
-        />
-        {#if !imageLoaded}
+    {:else if mediaUrl}
+      <div class="preview-media-container">
+        {#if mediaType === 'video'}
+          <video
+            class="preview-video"
+            bind:this={videoRef}
+            src={mediaUrl}
+            controls
+            onloadeddata={onMediaLoad}
+            onerror={onMediaError}
+            use:videoAutoplay={mediaUrl}
+            key={mediaUrl}
+          >
+            <track kind="captions" label="Captions" />
+            Your browser does not support the video tag.
+          </video>
+        {:else}
+          <img
+            class="preview-image"
+            src={mediaUrl}
+            alt={title}
+            onload={onMediaLoad}
+            onerror={onMediaError}
+          />
+        {/if}
+        {#if !mediaLoaded}
           <div class="preview-loading-overlay">
             <div class="spinner" aria-hidden="true"></div>
-            <p>Loading image…</p>
+            <p>Loading {mediaType === 'video' ? 'video' : 'image'}…</p>
           </div>
         {/if}
       </div>
     {:else}
       <div class="preview-loading">
         <div class="spinner" aria-hidden="true"></div>
-        <p>Loading image…</p>
+        <p>Loading…</p>
       </div>
     {/if}
   </div>
@@ -355,16 +436,18 @@
     position: relative;
   }
 
-  .preview-image-container {
+  .preview-media-container {
     display: flex;
     align-items: center;
     justify-content: center;
     width: 100%;
     height: 100%;
     overflow: hidden;
+    position: relative;
   }
 
-  .preview-image {
+  .preview-image,
+  .preview-video {
     max-width: 100%;
     max-height: 100%;
     width: auto;
@@ -372,8 +455,8 @@
     object-fit: contain;
   }
 
-  .preview-image-container {
-    position: relative;
+  .preview-video {
+    background: #000;
   }
 
   .preview-loading-overlay {

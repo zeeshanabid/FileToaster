@@ -1,23 +1,38 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { derived, get } from 'svelte/store';
-  import {
-    closeWindow,
-    displayName,
-    focusWindow,
-    isActiveWindow,
-    openWindow,
-    reloadWindowsForPath,
-    requestReveal,
-    takeReveal,
-    toggleMinimize,
-    updateWindow,
-    getOrCreatePreviewWindow,
-    getOrCreateTextPreviewWindow,
-    windows,
-    type AppWindow
-  } from '$lib/store/windows';
-  import { cancelTask, downloadFile, type Entry, fetchInfo, type FileInfo, mkdirDirectory, renameFile, submitSearch, fetchArchiveInfo, type ArchiveInfo, isTextFile, isImageFile, isPreviewableFile } from '$lib/fs/api';
+import {
+  closeWindow,
+  displayName,
+  focusWindow,
+  isActiveWindow,
+  openWindow,
+  reloadWindowsForPath,
+  requestReveal,
+  takeReveal,
+  toggleMinimize,
+  updateWindow,
+  getOrCreatePreviewWindow,
+  getOrCreateTextPreviewWindow,
+  windows,
+  type AppWindow
+} from '$lib/store/windows';
+import {
+  cancelTask,
+  downloadFile,
+  type Entry,
+  fetchInfo,
+  type FileInfo,
+  mkdirDirectory,
+  renameFile,
+  submitSearch,
+  fetchArchiveInfo,
+  type ArchiveInfo,
+  isTextFile,
+  isImageFile,
+  isVideoFile,
+  isPreviewableFile
+} from '$lib/fs/api';
   import {
     beginSearch,
     buildSearchRequest,
@@ -463,9 +478,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     lastClicked = null;
     cursor = null;
     kbAnchor = null;
-    // Notify preview if first item is an image
+    // Notify preview if first item is an image or video
     const firstEntry = entries[0];
-    if (firstEntry && firstEntry.type === 'file' && previewConfig && isImageFile(firstEntry.name, previewConfig)) {
+    if (firstEntry && firstEntry.type === 'file' && previewConfig && (isImageFile(firstEntry.name, previewConfig) || isVideoFile(firstEntry.name, previewConfig))) {
       notifyPreviewUpdate(firstEntry.path);
     }
   }
@@ -533,7 +548,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
         break;
       case 'preview':
       case 'open-image':
-        openImagePreview();
+      case 'preview-video':
+      case 'open-video':
+        openPreview();
         break;
       case 'preview-text':
       case 'open-text':
@@ -1095,32 +1112,36 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
   // Preview config from server (for consistent file type checking)
   const previewConfig = $derived(get(previewConfigStore));
 
-  // Check if the current selection is a single image file
+  // Check if the current selection is a single image or video file
   const previewEntries = $derived(
     entries.filter((it) => selected.has(it.path)).map((it) => ({ path: it.path, name: it.name, type: it.type }))
   );
   const canPreview = $derived(
-    previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && isImageFile(previewEntries[0].name, previewConfig)
+    previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && 
+    (isImageFile(previewEntries[0].name, previewConfig) || isVideoFile(previewEntries[0].name, previewConfig))
   );
   const canPreviewText = $derived(
     previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && isTextFile(previewEntries[0].name, previewConfig)
   );
 
-  // Open image preview window for the selected image
-  async function openImagePreview(row?: Entry) {
+  // Open image/video preview window for the selected file
+  async function openPreview(row?: Entry) {
     if (!win || !previewConfig) return;
     // If row is provided (from double-click), use it directly
     // Otherwise fall back to selected item (from context menu, Enter key, etc.)
     const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
-    if (!targetRow || targetRow.type !== 'file' || !isImageFile(targetRow.name, previewConfig)) return;
-    const imagePath = targetRow.path;
-    const imageName = targetRow.name;
+    if (!targetRow || targetRow.type !== 'file') return;
+    const isImg = isImageFile(targetRow.name, previewConfig);
+    const isVid = isVideoFile(targetRow.name, previewConfig);
+    if (!isImg && !isVid) return;
+    const mediaPath = targetRow.path;
+    const mediaName = targetRow.name;
     const rootPath = win.rootPath;
     // Get or create preview window for this file window
-    const previewWindowId = getOrCreatePreviewWindow(win.id, imageName, imagePath, rootPath);
-    // Dispatch event to update preview (in case it's already open with a different image)
+    const previewWindowId = getOrCreatePreviewWindow(win.id, mediaName, mediaPath, rootPath);
+    // Dispatch event to update preview (in case it's already open with a different media)
     window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
-      detail: { windowId: win.id, path: imagePath }
+      detail: { windowId: win.id, path: mediaPath }
     }));
   }
 
@@ -1144,10 +1165,12 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
   function notifyPreviewUpdate(path: string) {
     if (!win || !previewConfig) return;
     const entry = entries.find((it) => it.path === path);
-    if (entry && entry.type === 'file' && isImageFile(entry.name, previewConfig)) {
-      window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
-        detail: { windowId: win.id, path: entry.path }
-      }));
+    if (entry && entry.type === 'file') {
+      if (isImageFile(entry.name, previewConfig) || isVideoFile(entry.name, previewConfig)) {
+        window.dispatchEvent(new CustomEvent('filetoaster:preview-update', {
+          detail: { windowId: win.id, path: entry.path }
+        }));
+      }
     }
   }
 
@@ -1731,15 +1754,15 @@ async function readTransfer(dt: DataTransfer): Promise<DnDItem[]> {
     const candidate = cursor ? rows.find((r) => r.path === cursor) : undefined;
     const single = selected.size === 1 ? rows.find((r) => selected.has(r.path)) : undefined;
     const target = candidate ?? single;
-    if (target) {
+      if (target) {
       if (target.type === 'dir') {
         void navigate(target.path);
       } else if (isArchiveFile(target.name)) {
         openArchivePreview(target.path, target.name);
-      } else if (previewConfig && isImageFile(target.name, previewConfig)) {
-        openImagePreview();
+      } else if (previewConfig && (isImageFile(target.name, previewConfig) || isVideoFile(target.name, previewConfig))) {
+        openPreview(target);
       } else if (previewConfig && isTextFile(target.name, previewConfig)) {
-        openTextPreview();
+        openTextPreview(target);
       }
     }
   }
@@ -2467,7 +2490,7 @@ function headerLabel(key: SortKey): string {
                   data-row-path={row.path}
                   draggable={selected.has(row.path)}
                    onclick={(e) => onRowClick(e, row)}
-                   ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isArchiveFile(row.name)) { selectOnly(row.path); openArchivePreview(row.path, row.name); } else if (previewConfig && isImageFile(row.name, previewConfig)) { selectOnly(row.path); openImagePreview(row); } else if (previewConfig && isTextFile(row.name, previewConfig)) { selectOnly(row.path); openTextPreview(row); } }}
+                     ondblclick={() => { if (row.type === 'dir') navigate(row.path); else if (isArchiveFile(row.name)) { selectOnly(row.path); openArchivePreview(row.path, row.name); } else if (previewConfig && (isImageFile(row.name, previewConfig) || isVideoFile(row.name, previewConfig))) { selectOnly(row.path); openPreview(row); } else if (previewConfig && isTextFile(row.name, previewConfig)) { selectOnly(row.path); openTextPreview(row); } }}
                    ondragstart={(e) => onRowDragStart(e, row)}
                    oncontextmenu={(e) => onRowContextMenu(e, row)}
                 >

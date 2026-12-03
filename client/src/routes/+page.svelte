@@ -6,7 +6,7 @@
   import Desktop from '$lib/components/Desktop.svelte';
   import Taskbar from '$lib/components/Taskbar.svelte';
   import Window from '$lib/components/Window.svelte';
-  import ImagePreviewWindow from '$lib/components/ImagePreviewWindow.svelte';
+  import PreviewWindow from '$lib/components/PreviewWindow.svelte';
   import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
   import ChangePassword from '$lib/components/ChangePassword.svelte';
   import ShortcutsOverlay from '$lib/components/ShortcutsOverlay.svelte';
@@ -54,7 +54,7 @@ import { showTaskToast } from '$lib/store/notifications';
       // UploadManager so file slicing and the global concurrency limit match
       // the server (and stay within the limits that avoid upload failures).
       fetchUploadConfig()
-        .then(({ uploadChunkSize, maxConcurrentChunkUploads, previewTextExtensions, previewImageExtensions }) => {
+        .then(({ uploadChunkSize, maxConcurrentChunkUploads, previewTextExtensions, previewImageExtensions, previewVideoExtensions }) => {
           uploadManager.configure({
             chunkSize: uploadChunkSize,
             maxConcurrent: maxConcurrentChunkUploads
@@ -65,6 +65,7 @@ import { showTaskToast } from '$lib/store/notifications';
             maxConcurrentChunkUploads,
             previewTextExtensions,
             previewImageExtensions,
+            previewVideoExtensions,
           }));
         })
         .catch(() => {
@@ -97,7 +98,7 @@ import { showTaskToast } from '$lib/store/notifications';
     <Desktop />
     {#each $windows as win (win.id)}
       {#if win.type === 'preview'}
-        <ImagePreviewWindow window={win} />
+        <PreviewWindow window={win} />
       {:else if win.type === 'text-preview'}
         <TextPreviewWindow window={win} />
       {:else}
