@@ -3,9 +3,11 @@ import {
   getPreviewConfig,
   isTextFile,
   isImageFile,
+  isVideoFile,
   isPreviewableFile,
   DEFAULT_TEXT_EXTENSIONS,
   DEFAULT_IMAGE_EXTENSIONS,
+  DEFAULT_VIDEO_EXTENSIONS,
   type UploadConfig,
   type PreviewConfig,
 } from '$lib/fs/api';
@@ -16,6 +18,7 @@ describe('Preview Config', () => {
     maxConcurrentChunkUploads: 4,
     previewTextExtensions: ['txt', 'md', 'json', 'go', 'py', 'rs'],
     previewImageExtensions: ['jpg', 'png', 'gif', 'webp', 'svg'],
+    previewVideoExtensions: ['mp4', 'webm', 'mov'],
   };
 
   describe('getPreviewConfig', () => {
@@ -121,6 +124,27 @@ describe('Preview Config', () => {
     });
   });
 
+  describe('isVideoFile', () => {
+    const config = getPreviewConfig(mockConfig);
+
+    it('returns true for known video extensions', () => {
+      expect(isVideoFile('video.mp4', config)).toBe(true);
+      expect(isVideoFile('movie.webm', config)).toBe(true);
+      expect(isVideoFile('clip.mov', config)).toBe(true);
+    });
+
+    it('returns false for non-video files', () => {
+      expect(isVideoFile('document.txt', config)).toBe(false);
+      expect(isVideoFile('image.jpg', config)).toBe(false);
+      expect(isVideoFile('data.json', config)).toBe(false);
+    });
+
+    it('handles case insensitivity', () => {
+      expect(isVideoFile('VIDEO.MP4', config)).toBe(true);
+      expect(isVideoFile('Movie.WEBM', config)).toBe(true);
+    });
+  });
+
   describe('isPreviewableFile', () => {
     const config = getPreviewConfig(mockConfig);
 
@@ -134,6 +158,12 @@ describe('Preview Config', () => {
       expect(isPreviewableFile('photo.jpg', config)).toBe(true);
       expect(isPreviewableFile('image.png', config)).toBe(true);
       expect(isPreviewableFile('icon.svg', config)).toBe(true);
+    });
+
+    it('returns true for video files', () => {
+      expect(isPreviewableFile('video.mp4', config)).toBe(true);
+      expect(isPreviewableFile('movie.webm', config)).toBe(true);
+      expect(isPreviewableFile('clip.mov', config)).toBe(true);
     });
 
     it('returns false for non-previewable files', () => {
@@ -161,11 +191,22 @@ describe('Preview Config', () => {
       expect(DEFAULT_IMAGE_EXTENSIONS).toContain('svg');
     });
 
+    it('DEFAULT_VIDEO_EXTENSIONS contains expected extensions', () => {
+      expect(DEFAULT_VIDEO_EXTENSIONS).toContain('mp4');
+      expect(DEFAULT_VIDEO_EXTENSIONS).toContain('webm');
+      expect(DEFAULT_VIDEO_EXTENSIONS).toContain('mov');
+      expect(DEFAULT_VIDEO_EXTENSIONS).toContain('mkv');
+      expect(DEFAULT_VIDEO_EXTENSIONS).toContain('avi');
+    });
+
     it('all default extensions are lowercase', () => {
       for (const ext of DEFAULT_TEXT_EXTENSIONS) {
         expect(ext).toBe(ext.toLowerCase());
       }
       for (const ext of DEFAULT_IMAGE_EXTENSIONS) {
+        expect(ext).toBe(ext.toLowerCase());
+      }
+      for (const ext of DEFAULT_VIDEO_EXTENSIONS) {
         expect(ext).toBe(ext.toLowerCase());
       }
     });
@@ -176,10 +217,12 @@ describe('Preview Config', () => {
       const previewConfig: PreviewConfig = {
         textExtensions: new Set(['txt', 'md']),
         imageExtensions: new Set(['jpg', 'png']),
+        videoExtensions: new Set(['mp4', 'webm']),
       };
 
       expect(previewConfig.textExtensions.has('txt')).toBe(true);
       expect(previewConfig.imageExtensions.has('jpg')).toBe(true);
+      expect(previewConfig.videoExtensions.has('mp4')).toBe(true);
     });
   });
 });
