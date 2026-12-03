@@ -158,6 +158,15 @@
       videoRef.currentTime = Math.min(videoRef.duration, videoRef.currentTime + 10);
       return;
     }
+    // ArrowUp/ArrowDown to navigate between images/videos in parent window
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && winProp.parentWindowId) {
+      e.preventDefault();
+      const direction = e.key === 'ArrowUp' ? -1 : 1;
+      window.dispatchEvent(new CustomEvent('filetoaster:preview-navigate', {
+        detail: { parentWindowId: winProp.parentWindowId, direction }
+      }));
+      return;
+    }
   }
 
   function isTextInputTarget(target: EventTarget | null): boolean {
