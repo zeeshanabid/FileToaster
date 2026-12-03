@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isArchiveFile } from '$lib/fs/archive';
+  import { isVideoFile, DEFAULT_VIDEO_EXTENSIONS } from '$lib/fs/api';
 
   let { type = 'doc', color = 'var(--accent)', name = '' }: { type?: string; color?: string; name?: string } = $props();
 
@@ -11,7 +12,8 @@
 
   const isText = $derived(name && isTextFile(name));
   const isArchive = $derived(name && isArchiveFile(name));
-  const iconType = $derived(type === 'folder' ? 'folder' : (isArchive ? 'archive' : (isText ? 'text' : type)));
+  const isVideo = $derived(name && isVideoFile(name, { textExtensions: new Set(), imageExtensions: new Set(), videoExtensions: new Set(DEFAULT_VIDEO_EXTENSIONS.map(e => e.toLowerCase())) }));
+  const iconType = $derived(type === 'folder' ? 'folder' : (isArchive ? 'archive' : (isText ? 'text' : (isVideo ? 'video' : type))));
 </script>
 
 <span class="fg" style="color:{color}" aria-hidden="true">
@@ -38,6 +40,11 @@
       <rect x="2" y="4" width="16" height="12" rx="2" />
       <path d="M3 10h14" />
       <path d="M5 6h3M9 6h3M13 6h3" />
+    </svg>
+  {:else if iconType === 'video'}
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">
+      <rect x="2" y="3" width="16" height="14" rx="3" />
+      <polygon points="7,5 7,15 14,10" fill="currentColor" stroke="none" />
     </svg>
   {:else}
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">

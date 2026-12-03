@@ -147,7 +147,15 @@ func PreviewImageExtensions() []string {
 	}
 }
 
-// isPreviewableFile checks if the file extension is a known previewable format (image or text).
+// PreviewVideoExtensions returns the list of video file extensions that can be previewed.
+// The extensions are returned without the leading dot (e.g., "mp4", "webm").
+func PreviewVideoExtensions() []string {
+	return []string{
+		"mp4", "webm", "ogg", "mov", "mkv", "avi", "m4v", "mpg", "mpeg", "3gp", "flv", "wmv",
+	}
+}
+
+// isPreviewableFile checks if the file extension is a known previewable format (image, text, or video).
 func isPreviewableFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext == "" {
@@ -160,6 +168,11 @@ func isPreviewableFile(path string) bool {
 		}
 	}
 	for _, e := range PreviewImageExtensions() {
+		if e == ext {
+			return true
+		}
+	}
+	for _, e := range PreviewVideoExtensions() {
 		if e == ext {
 			return true
 		}
@@ -193,6 +206,26 @@ func mimeTypeForPath(path string) string {
 		return "image/avif"
 	case ".jxl":
 		return "image/jxl"
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".ogg", ".ogv":
+		return "video/ogg"
+	case ".mov":
+		return "video/quicktime"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".mpg", ".mpeg":
+		return "video/mpeg"
+	case ".3gp":
+		return "video/3gpp"
+	case ".flv":
+		return "video/x-flv"
+	case ".wmv":
+		return "video/x-ms-wmv"
 	case ".txt", ".log", ".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".tex":
 		return "text/plain; charset=utf-8"
 	case ".json":

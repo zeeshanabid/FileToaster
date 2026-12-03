@@ -618,12 +618,14 @@ export interface UploadConfig {
   maxConcurrentChunkUploads: number;
   previewTextExtensions: string[];
   previewImageExtensions: string[];
+  previewVideoExtensions: string[];
 }
 
 // PreviewConfig holds the previewable file extensions from the server.
 export interface PreviewConfig {
   textExtensions: Set<string>;
   imageExtensions: Set<string>;
+  videoExtensions: Set<string>;
 }
 
 // DEFAULT_CHUNK_SIZE is the per-file chunk size the client uploads with when the
@@ -647,6 +649,10 @@ export const DEFAULT_TEXT_EXTENSIONS = [
 export const DEFAULT_IMAGE_EXTENSIONS = [
   'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg',
   'tif', 'tiff', 'ico', 'heic', 'avif', 'jxl',
+];
+
+export const DEFAULT_VIDEO_EXTENSIONS = [
+  'mp4', 'webm', 'ogg', 'mov', 'mkv', 'avi', 'm4v', 'mpg', 'mpeg', '3gp', 'flv', 'wmv',
 ];
 
 // chunkCountForFile returns the number of fixed-size chunks a file needs at
@@ -775,6 +781,7 @@ export async function fetchUploadConfig(): Promise<UploadConfig> {
     maxConcurrentChunkUploads?: number;
     previewTextExtensions?: string[];
     previewImageExtensions?: string[];
+    previewVideoExtensions?: string[];
   };
   const chunkSize =
     typeof data.uploadChunkSize === 'number' && data.uploadChunkSize > 0
@@ -789,6 +796,7 @@ export async function fetchUploadConfig(): Promise<UploadConfig> {
     maxConcurrentChunkUploads: maxConcurrent,
     previewTextExtensions: data.previewTextExtensions ?? DEFAULT_TEXT_EXTENSIONS,
     previewImageExtensions: data.previewImageExtensions ?? DEFAULT_IMAGE_EXTENSIONS,
+    previewVideoExtensions: data.previewVideoExtensions ?? DEFAULT_VIDEO_EXTENSIONS,
   };
 }
 
@@ -798,6 +806,7 @@ export function getPreviewConfig(config: UploadConfig): PreviewConfig {
   return {
     textExtensions: new Set(config.previewTextExtensions.map(e => e.toLowerCase())),
     imageExtensions: new Set(config.previewImageExtensions.map(e => e.toLowerCase())),
+    videoExtensions: new Set(config.previewVideoExtensions.map(e => e.toLowerCase())),
   };
 }
 
@@ -813,7 +822,13 @@ export function isImageFile(name: string, previewConfig: PreviewConfig): boolean
   return previewConfig.imageExtensions.has(ext);
 }
 
-// isPreviewableFile checks if a file is previewable (text or image) using the preview config.
+// isVideoFile checks if a file is a video file by extension using the preview config.
+export function isVideoFile(name: string, previewConfig: PreviewConfig): boolean {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  return previewConfig.videoExtensions.has(ext);
+}
+
+// isPreviewableFile checks if a file is previewable (text, image, or video) using the preview config.
 export function isPreviewableFile(name: string, previewConfig: PreviewConfig): boolean {
-  return isTextFile(name, previewConfig) || isImageFile(name, previewConfig);
+  return isTextFile(name, previewConfig) || isImageFile(name, previewConfig) || isVideoFile(name, previewConfig);
 }
