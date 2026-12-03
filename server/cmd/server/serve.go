@@ -58,6 +58,14 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	mux.HandleFunc("POST /api/auth/change-password", guard.ServeChangePassword)
 	mux.HandleFunc("GET /api/auth/status", guard.ServeStatus)
 
+	// Health check endpoint (public, no auth) for Docker/load balancers.
+	// Returns minimal JSON with only service status.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+
 	// Directory listing endpoints. They require a valid session cookie (the SPA
 	// shell and the auth routes stay public so the login screen can load before
 	// any cookie exists); the fs package confines every request to the configured

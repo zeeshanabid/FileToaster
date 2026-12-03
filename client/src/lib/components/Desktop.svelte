@@ -3,6 +3,7 @@
   import { ROOTS, fetchRoots, type Root } from '$lib/roots';
   import { openWindow } from '$lib/store/windows';
   import FolderIcon from './FolderIcon.svelte';
+  import { version } from '$lib/store/version';
 
   let roots = $state<Root[]>([]);
   let error = $state<string | null>(null);
@@ -24,6 +25,8 @@
   {#each roots as root (root.id)}
     <FolderIcon root={root} onopen={openWindow} />
   {/each}
+  
+  <div class="version-badge" aria-label="Version {version}">{version}</div>
 </div>
 
 {#if error}
@@ -47,5 +50,21 @@
     left: 48px;
     font-size: 12px;
     color: rgba(255, 255, 255, 0.6);
+  }
+  
+  .version-badge {
+    position: absolute;
+    bottom: 76px;
+    right: 28px;
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.4);
+    letter-spacing: 0.02em;
+    user-select: none;
+    transition: color 0.2s ease;
+    z-index: 100;
+  }
+  .version-badge:hover {
+    color: rgba(255, 255, 255, 0.95);
   }
 </style>

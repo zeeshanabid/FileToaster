@@ -8,7 +8,7 @@
 # paths outside its package, the client build output (client/frontend-build) is
 # staged into server/frontend-build before the Go binary is compiled.
 
-.PHONY: frontend build run test vet clean all
+.PHONY: frontend build run test vet clean all version
 
 # Make sure the Go toolchain (and npm) are reachable and avoid a toolchain
 # re-download when invoking go from these recipes.
@@ -17,8 +17,17 @@ export GOTOOLCHAIN := local
 
 all: build
 
+# Generate version.txt for frontend build (local dev: uses git describe or fallback)
+version:
+	@if git describe --tags --always --dirty 2>/dev/null | grep -q '^v'; then \
+		git describe --tags --always --dirty > client/version.txt; \
+	else \
+		echo "dev-$(shell git rev-parse --short HEAD 2>/dev/null || echo 'unknown')" > client/version.txt; \
+	fi
+	@echo "Version: $$(cat client/version.txt)"
+
 # Build the client (SvelteKit) static assets into client/frontend-build.
-frontend:
+frontend: version
 	cd client && npm run build
 
 # Build the client, stage its output for embedding, and compile the binary.
@@ -64,3 +73,4 @@ clean:
 	rm -rf server/frontend-build
 	rm -rf client/frontend-build
 	rm -rf client/.svelte-kit
+	rm -f client/version.txt
