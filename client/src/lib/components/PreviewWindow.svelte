@@ -224,7 +224,11 @@
   // Force video reload when mediaUrl changes for video type
   $effect(() => {
     if (mediaType === 'video' && mediaUrl && videoRef) {
-      videoRef.load();
+      try {
+        videoRef.load();
+      } catch {
+        // Ignore: jsdom doesn't implement load()
+      }
     }
   });
 
@@ -233,13 +237,21 @@
     if (node.src !== src) {
       node.src = src;
     }
-    node.load();
+    try {
+      node.load();
+    } catch {
+      // Ignore: jsdom doesn't implement load()
+    }
     
     return {
       update(newSrc: string) {
         if (node.src !== newSrc) {
           node.src = newSrc;
-          node.load();
+          try {
+            node.load();
+          } catch {
+            // Ignore: jsdom doesn't implement load()
+          }
         }
       }
     };

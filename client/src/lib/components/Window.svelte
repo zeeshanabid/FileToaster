@@ -585,8 +585,8 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
         // single folder target.
         void navigate(menuContextPath);
         break;
-      case 'preview-archive':
-        // Preview the contents of the selected archive file (zip/tar/tar.gz).
+      case 'open-archive':
+        // Open the selected archive file (zip/tar/tar.gz) to view its contents.
         if (selected.size === 1) {
           const target = entries.find((it) => selected.has(it.path));
           if (target) void openArchivePreview(target.path, target.name);
