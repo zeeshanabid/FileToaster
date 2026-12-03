@@ -1,0 +1,7 @@
+client/frontend-build/
+client/.svelte-kit/
+client/node_modules/
+server/bin/
+server/frontend-build/
+*.log
+.DS_Store

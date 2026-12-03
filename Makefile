@@ -18,13 +18,18 @@ export GOTOOLCHAIN := local
 all: build
 
 # Generate version.txt for frontend build (local dev: uses git describe or fallback)
+# Set SKIP_VERSION=1 to skip generation (e.g., in CI where workflow sets version)
 version:
+ifeq ($(SKIP_VERSION),1)
+	@echo "Skipping version generation (CI)"
+else
 	@if git describe --tags --always --dirty 2>/dev/null | grep -q '^v'; then \
 		git describe --tags --always --dirty > client/version.txt; \
 	else \
 		echo "dev-$(shell git rev-parse --short HEAD 2>/dev/null || echo 'unknown')" > client/version.txt; \
 	fi
 	@echo "Version: $$(cat client/version.txt)"
+endif
 
 # Build the client (SvelteKit) static assets into client/frontend-build.
 frontend: version
