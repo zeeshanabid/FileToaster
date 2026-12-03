@@ -25,3 +25,16 @@ if (typeof Blob.prototype.arrayBuffer === 'undefined') {
     });
   };
 }
+
+// jsdom doesn't implement HTMLMediaElement.prototype.load; provide a no-op.
+// This must be done before any HTMLVideoElement is created.
+const noopLoad = () => {};
+if (typeof (globalThis as any).HTMLMediaElement !== 'undefined') {
+  (globalThis as any).HTMLMediaElement.prototype.load = noopLoad;
+}
+if (typeof (globalThis as any).HTMLVideoElement !== 'undefined') {
+  (globalThis as any).HTMLVideoElement.prototype.load = noopLoad;
+}
+if (typeof (globalThis as any).HTMLAudioElement !== 'undefined') {
+  (globalThis as any).HTMLAudioElement.prototype.load = noopLoad;
+}
