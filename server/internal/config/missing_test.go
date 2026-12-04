@@ -87,31 +87,31 @@ func TestPresentBufferSizes(t *testing.T) {
 	// Write config WITH all fields explicitly set (including buffer sizes)
 	// This simulates a complete config file where user has set all values
 	// Values are now in MB (integers 1-1000)
-	content := `addr: ":8080"
-allowed_paths:
-  - name: Test
-    path: ` + tmpDir + `
-max_parallel_tasks: 4
-shutdown_timeout_seconds: 30
-gomaxprocs: 0
-tmp_dir: ` + tmpDirForConfig + `
-upload_stale_after: 24
-upload_sweep_interval: 1
-upload_chunk_size: 4
-upload_max_concurrent_chunks: 4
-session_secret: "test-secret-12345678901234567890123456789012"
-admin_user: admin
-admin_password_hash: ""
-copy_buffer_size: 1
-move_buffer_size: 2
-compress_buffer_size: 4
-decompress_buffer_size: 4
-finalize_buffer_size: 16
-download_buffer_size: 16
-debug: false
-cookie_secure: false
-session_ttl_hours: 720
-`
+	content := "addr: \":8080\"\n" +
+		"allowed_paths:\n" +
+		"  - name: Test\n" +
+		"    path: " + tmpDir + "\n" +
+		"max_parallel_tasks: 4\n" +
+		"shutdown_timeout_seconds: 30\n" +
+		"gomaxprocs: 0\n" +
+		"tmp_dir: " + tmpDirForConfig + "\n" +
+		"upload_stale_after: 24\n" +
+		"upload_sweep_interval: 1\n" +
+		"upload_chunk_size: 4\n" +
+		"upload_max_concurrent_chunks: 4\n" +
+		"session_secret: \"test-secret-12345678901234567890123456789012\"\n" +
+		"admin_user: admin\n" +
+		"admin_password_hash: \"\"\n" +
+		"copy_buffer_size: 1\n" +
+		"move_buffer_size: 2\n" +
+		"compress_buffer_size: 4\n" +
+		"decompress_buffer_size: 4\n" +
+		"finalize_buffer_size: 16\n" +
+		"download_buffer_size: 16\n" +
+		"search_parallel_workers: 1\n" +
+		"debug: false\n" +
+		"cookie_secure: false\n" +
+		"session_ttl_hours: 720\n"
 	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}

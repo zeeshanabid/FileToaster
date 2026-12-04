@@ -110,6 +110,11 @@ type Config struct {
 	// DownloadBufferSize is the per-file download buffer size in MB (integer 1-1000). Default 8.
 	DownloadBufferSize int `yaml:"download_buffer_size"`
 
+	// SearchParallelWorkers bounds the number of parallel workers for a single
+	// search operation. Each worker processes directories from a shared FIFO queue.
+	// Default 1 (sequential). Must be at least 1.
+	SearchParallelWorkers int `yaml:"search_parallel_workers"`
+
 	// Debug enables debug-level logging when true. Defaults to info logging.
 	Debug bool `yaml:"debug"`
 
@@ -167,6 +172,7 @@ func DefaultConfig() *Config {
 		DecompressBufferSize:      8, // 8 MB
 		FinalizeBufferSize:        8, // 8 MB
 		DownloadBufferSize:        8, // 8 MB
+		SearchParallelWorkers:     1, // 1 = sequential (default)
 		CookieSecure:              false,
 		SessionTTLHours:           720, // 30 days
 	}
@@ -343,6 +349,10 @@ decompress_buffer_size: 8
 finalize_buffer_size: 8
 # Per-file download buffer size in MB (integer 1-1000). Default 8 MB.
 download_buffer_size: 8
+# Number of parallel workers for a single search operation. Each worker
+# processes directories from a shared FIFO queue. Default 1 (sequential).
+# Must be at least 1.
+search_parallel_workers: 1
 # Session time-to-live in hours. Default 720 (30 days).
 session_ttl_hours: 720
 # Set the Secure flag on the session cookie. When true the cookie is only sent
@@ -661,6 +671,11 @@ func (c *Config) applyEnvOverrides() {
 			c.DownloadBufferSize = n
 		}
 	}
+	if v := os.Getenv("FILETOASTER_SEARCH_PARALLEL_WORKERS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			c.SearchParallelWorkers = n
+		}
+	}
 	if v := os.Getenv("FILETOASTER_SESSION_SECRET"); v != "" {
 		c.SessionSecret = v
 	}
@@ -890,6 +905,9 @@ func (c *Config) Validate() error {
 	}
 	if c.DownloadBufferSize < 1 || c.DownloadBufferSize > 1000 {
 		errs = append(errs, "download_buffer_size must be an integer between 1 and 1000 (MB)")
+	}
+	if c.SearchParallelWorkers < 1 {
+		errs = append(errs, "search_parallel_workers must be at least 1")
 	}
 	if c.SessionTTLHours < 1 {
 		errs = append(errs, "session_ttl_hours must be at least 1")

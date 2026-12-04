@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,12 +18,18 @@ import (
 // collectSearch runs a plan and returns the streamed results plus whether the
 // terminal "search-complete" event was emitted. A fresh sink captures the
 // events, mirroring how the pool wires a Progression for a real task.
-func collectSearch(t *testing.T, ctx context.Context, plan *SearchPlan) ([]SearchResult, bool) {
+// parallelWorkers controls the number of parallel workers (1 = sequential).
+func collectSearch(t *testing.T, ctx context.Context, plan *SearchPlan, parallelWorkers int) ([]SearchResult, bool) {
 	t.Helper()
 	prog := &task.Progression{}
-	var results []SearchResult
-	complete := false
+	var (
+		resultsMu sync.Mutex
+		results   []SearchResult
+		complete  bool
+	)
 	prog.SetEventSink(func(name string, data []byte) {
+		resultsMu.Lock()
+		defer resultsMu.Unlock()
 		switch name {
 		case "search-result":
 			var r SearchResult
@@ -34,7 +42,7 @@ func collectSearch(t *testing.T, ctx context.Context, plan *SearchPlan) ([]Searc
 			complete = true
 		}
 	})
-	if err := SearchRun(ctx, plan, prog); err != nil {
+	if err := SearchRun(ctx, plan, prog, parallelWorkers); err != nil {
 		t.Fatalf("SearchRun: %v", err)
 	}
 	return results, complete
@@ -130,7 +138,7 @@ func TestSearchRunCaseInsensitiveSubstring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, complete := collectSearch(t, context.Background(), plan)
+	results, complete := collectSearch(t, context.Background(), plan, 1)
 	if !complete {
 		t.Fatal("search-complete not emitted")
 	}
@@ -148,7 +156,7 @@ func TestSearchRunDirectoryMatchesByQuery(t *testing.T) {
 		"notes.txt":           "x",
 	})
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "photo"})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 1 || results[0].Type != "dir" || results[0].Name != "Photos" {
 		t.Fatalf("results = %v, want the Photos directory", results)
 	}
@@ -162,7 +170,7 @@ func TestSearchRunFileFilterExcludesDirectories(t *testing.T) {
 	// A size filter is active, so the Photos directory (which also matches the
 	// name "notes" indirectly? no) must be excluded even if its name matched.
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "notes", MinSize: 0, MaxSize: 0, Extensions: []string{"txt"}})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	for _, r := range results {
 		if r.Type == "dir" {
 			t.Fatalf("directory %q returned despite a file filter", r.Name)
@@ -179,7 +187,7 @@ func TestSearchRunExtensionFilter(t *testing.T) {
 		"c.MD":  "x",
 	})
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "a", Extensions: []string{".TXT"}})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	// Query "a" matches only names containing "a"; among those only a.txt is a
 	// .txt file. a.txt contains "a", so it matches.
 	if !hasName(results, "a.txt") || hasName(results, "b.log") {
@@ -194,7 +202,7 @@ func TestSearchRunMimePrefixFilter(t *testing.T) {
 		"notes.txt":  "x",
 	})
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "", MimeTypes: []string{"image/*"}})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 1 || results[0].Name != "photo.jpg" {
 		t.Fatalf("results = %v, want only photo.jpg", names(results))
 	}
@@ -206,7 +214,7 @@ func TestSearchRunMimePrefixFilter(t *testing.T) {
 func TestSearchRunMimeExactFilter(t *testing.T) {
 	root := writeTree(t, map[string]string{"doc.pdf": "x", "img.png": "x"})
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, MimeTypes: []string{"application/pdf"}})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 1 || results[0].Name != "doc.pdf" {
 		t.Fatalf("results = %v, want only doc.pdf", names(results))
 	}
@@ -218,7 +226,7 @@ func TestSearchRunSizeFilter(t *testing.T) {
 		"big.txt":   "1234567890", // 10 bytes
 	})
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, MinSize: 6})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 1 || results[0].Name != "big.txt" {
 		t.Fatalf("results = %v, want only big.txt", names(results))
 	}
@@ -247,7 +255,7 @@ func TestSearchRunModifiedDateFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 1 || results[0].Name != "new.txt" {
 		t.Fatalf("results = %v, want only new.txt", names(results))
 	}
@@ -269,7 +277,7 @@ func TestSearchRunCombinedFiltersAndLogic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 1 || results[0].Name != "note-log.txt" {
 		t.Fatalf("results = %v, want only note-log.txt", names(results))
 	}
@@ -281,7 +289,7 @@ func TestSearchRunRecursesIntoSubdirectories(t *testing.T) {
 		"top-target.txt":        "x",
 	})
 	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "target"})
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 2 {
 		t.Fatalf("results = %v, want 2", names(results))
 	}
@@ -308,7 +316,7 @@ func TestSearchRunDoesNotFollowSymlinkedDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, _ := collectSearch(t, context.Background(), plan)
+	results, _ := collectSearch(t, context.Background(), plan, 1)
 	if len(results) != 0 {
 		t.Fatalf("results = %v, want none (symlinked dir must not be followed)", names(results))
 	}
@@ -320,7 +328,7 @@ func TestSearchRunCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := SearchRun(ctx, plan, &task.Progression{}); !errors.Is(err, context.Canceled) {
+	if err := SearchRun(ctx, plan, &task.Progression{}, 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
@@ -356,7 +364,7 @@ func TestSearchRunMatchesNeverExceedsScanned(t *testing.T) {
 			matches = totals["matches"]
 		}
 	})
-	SearchRun(context.Background(), plan, prog)
+	SearchRun(context.Background(), plan, prog, 1)
 
 	if scanned != 6 {
 		t.Fatalf("scanned = %d, want 6 (match.txt, nomatch.txt, match-dir, match-dir/file, other-dir, other-dir/file)", scanned)
@@ -390,7 +398,7 @@ func TestSearchRunDirectoryMatchesCountedInScanned(t *testing.T) {
 			matches = totals["matches"]
 		}
 	})
-	SearchRun(context.Background(), plan, prog)
+	SearchRun(context.Background(), plan, prog, 1)
 
 	if scanned != 4 {
 		t.Fatalf("scanned = %d, want 4 (2 dirs + 2 files)", scanned)
@@ -416,7 +424,7 @@ func TestSearchRunSearchCompleteEmitted(t *testing.T) {
 			completeEmitted = true
 		}
 	})
-	SearchRun(context.Background(), plan, prog)
+	SearchRun(context.Background(), plan, prog, 1)
 
 	if !completeEmitted {
 		t.Fatal("search-complete event not emitted")
@@ -439,9 +447,181 @@ func TestSearchRunCancelledDoesNotEmitSearchComplete(t *testing.T) {
 			completeEmitted = true
 		}
 	})
-	SearchRun(ctx, plan, prog)
+	SearchRun(ctx, plan, prog, 1)
 
 	if completeEmitted {
 		t.Fatal("search-complete should not be emitted for cancelled search")
+	}
+}
+
+// --- Parallel search tests ---------------------------------------------------
+
+// TestSearchRunParallelWorkers verifies that parallel search produces the same
+// results as sequential search but uses multiple workers.
+func TestSearchRunParallelWorkers(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"dir1/file1.txt": "x",
+		"dir1/file2.txt": "y",
+		"dir2/file3.txt": "x",
+		"dir2/file4.log": "z",
+		"file5.txt":      "w",
+	})
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "txt"})
+
+	// Run sequential
+	resultsSeq, completeSeq := collectSearch(t, context.Background(), plan, 1)
+	if !completeSeq {
+		t.Fatal("sequential: search-complete not emitted")
+	}
+
+	// Run parallel with 2 workers
+	resultsPar, completePar := collectSearch(t, context.Background(), plan, 2)
+	if !completePar {
+		t.Fatal("parallel: search-complete not emitted")
+	}
+
+	// Results should be identical (order may differ)
+	if len(resultsSeq) != len(resultsPar) {
+		t.Fatalf("result count mismatch: seq=%d par=%d", len(resultsSeq), len(resultsPar))
+	}
+
+	// Verify all sequential results are in parallel results
+	seqNames := make(map[string]bool)
+	for _, r := range resultsSeq {
+		seqNames[r.Path] = true
+	}
+	for _, r := range resultsPar {
+		if !seqNames[r.Path] {
+			t.Errorf("parallel result %q not found in sequential results", r.Path)
+		}
+	}
+}
+
+// TestSearchRunParallelDeepTree verifies parallel search works correctly on a
+// deep directory tree with many subdirectories.
+func TestSearchRunParallelDeepTree(t *testing.T) {
+	// Create a tree with many directories to exercise parallel workers
+	files := make(map[string]string)
+	for i := 0; i < 10; i++ {
+		for j := 0; j < 5; j++ {
+			files[fmt.Sprintf("dir%d/sub%d/file%d_%d.txt", i, j, i, j)] = "content"
+		}
+	}
+	root := writeTree(t, files)
+
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "file"})
+
+	// Run with 4 workers
+	results, complete := collectSearch(t, context.Background(), plan, 4)
+	if !complete {
+		t.Fatal("search-complete not emitted")
+	}
+
+	// Should find all 50 files (10 dirs * 5 subdirs = 50 files)
+	if len(results) != 50 {
+		t.Fatalf("expected 50 results, got %d", len(results))
+	}
+
+	// Verify all results are files (not directories) since we have a file filter (query)
+	for _, r := range results {
+		if r.Type != "file" {
+			t.Errorf("expected all results to be files, got %q with type %s", r.Name, r.Type)
+		}
+	}
+}
+
+// TestSearchRunParallelWithFilters verifies parallel search correctly applies
+// all filter types (extension, MIME, size, date).
+func TestSearchRunParallelWithFilters(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"dir1/large.txt":    string(make([]byte, 10000)), // 10KB
+		"dir1/small.txt":    "x",                         // 1 byte
+		"dir2/medium.txt":   string(make([]byte, 1000)),  // 1KB
+		"dir2/other.log":    "y",
+		"dir3/large.pdf":    string(make([]byte, 10000)), // 10KB
+	})
+
+	// Search for .txt files larger than 500 bytes
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{
+		RootPath:   root,
+		Extensions: []string{"txt"},
+		MinSize:    500,
+	})
+
+	// Run with 3 workers
+	results, complete := collectSearch(t, context.Background(), plan, 3)
+	if !complete {
+		t.Fatal("search-complete not emitted")
+	}
+
+	// Should only find dir1/large.txt (10KB) and dir2/medium.txt (1KB)
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d: %v", len(results), results)
+	}
+
+	foundLarge := false
+	foundMedium := false
+	for _, r := range results {
+		if r.Name == "large.txt" {
+			foundLarge = true
+		}
+		if r.Name == "medium.txt" {
+			foundMedium = true
+		}
+	}
+	if !foundLarge || !foundMedium {
+		t.Errorf("missing expected results: large=%v medium=%v", foundLarge, foundMedium)
+	}
+}
+
+// TestSearchRunParallelCancellation verifies parallel search respects context
+// cancellation and stops all workers.
+func TestSearchRunParallelCancellation(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"dir1/file1.txt": "x",
+		"dir2/file2.txt": "y",
+	})
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "txt"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Cancel immediately
+
+	err := SearchRun(ctx, plan, &task.Progression{}, 4)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// TestSearchRunParallelScannedMatchesInvariant verifies that matches <= scanned
+// holds true with parallel workers.
+func TestSearchRunParallelScannedMatchesInvariant(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"match.txt":      "x",
+		"nomatch.txt":    "y",
+		"match-dir/file": "x",
+		"other-dir/file": "y",
+	})
+	plan, _ := SearchResolve(rootsFor(t, root), SearchRequest{RootPath: root, Query: "match"})
+
+	prog := &task.Progression{}
+	var scanned, matches int
+	prog.SetEventSink(func(name string, data []byte) {
+		if name == "search-complete" {
+			var totals map[string]int
+			json.Unmarshal(data, &totals)
+			scanned = totals["scanned"]
+			matches = totals["matches"]
+		}
+	})
+	SearchRun(context.Background(), plan, prog, 3)
+
+	if scanned != 6 {
+		t.Fatalf("scanned = %d, want 6", scanned)
+	}
+	if matches != 3 {
+		t.Fatalf("matches = %d, want 3", matches)
+	}
+	if matches > scanned {
+		t.Fatalf("matches (%d) > scanned (%d) - invariant violated", matches, scanned)
 	}
 }
