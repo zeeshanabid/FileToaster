@@ -662,9 +662,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     if (selected.size === 0) return;
     infoLoading = true;
     infoError = null;
+    infoOpen = true;
     try {
       infoItems = await fetchInfo([...selected]);
-      infoOpen = true;
     } catch (err) {
       infoItems = null;
       infoError = err instanceof Error ? err.message : 'could not load information';
@@ -2550,7 +2550,7 @@ function headerLabel(key: SortKey): string {
 
 {#if infoOpen}
     <Portal>
-      <InfoDialog items={infoItems ?? []} onClose={closeInfo} />
+      <InfoDialog items={infoItems ?? []} loading={infoLoading} onClose={closeInfo} />
     </Portal>
   {/if}
 
