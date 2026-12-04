@@ -143,7 +143,7 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	registerCompressOp(taskService, roots, cfg)
 	registerDecompressOp(taskService, roots, cfg)
 	registerTruncateOp(taskService, roots, cfg)
-	registerSearchOp(taskService, roots)
+	registerSearchOp(taskService, roots, cfg)
 	registerUploadOp(taskService, roots, cfg)
 	// In-memory upload session registry: chunks stage here (under tmp_dir) while
 	// a client uploads, then a tracked finalize op copies staging into the target.

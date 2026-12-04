@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -137,12 +139,27 @@ func SearchResolve(roots *fs.Roots, req SearchRequest) (*SearchPlan, error) {
 // scanned/matches totals when the walk finishes. Unreadable entries are skipped
 // (like listing), and a cancelled context aborts the walk and is returned as-is
 // (the task is then cancelled).
-func SearchRun(ctx context.Context, plan *SearchPlan, prog *task.Progression) error {
+// When parallelWorkers > 1, a FIFO directory queue is used with a bounded worker
+// pool to process directories in parallel. Each worker pulls a directory from the
+// queue, walks it, and reports results. The queue is initially seeded with the
+// root path, and workers enqueue subdirectories they encounter.
+func SearchRun(ctx context.Context, plan *SearchPlan, prog *task.Progression, parallelWorkers int) error {
 	// No upfront file count — progress is indeterminate.
 	// filesDone increments via prog.AddFile() during the walk so the task panel
 	// shows live counts without a determinate total.
 	// Total=0 means indeterminate progress bar on the client.
 
+	// If parallelWorkers <= 1, fall back to the simple sequential walk.
+	if parallelWorkers <= 1 {
+		return searchRunSequential(ctx, plan, prog)
+	}
+
+	// Parallel implementation with FIFO directory queue and worker pool.
+	return searchRunParallel(ctx, plan, prog, parallelWorkers)
+}
+
+// searchRunSequential is the original single-threaded walk implementation.
+func searchRunSequential(ctx context.Context, plan *SearchPlan, prog *task.Progression) error {
 	scanned := 0
 	matches := 0
 	updateMeta := func() {
@@ -207,6 +224,157 @@ func SearchRun(ctx context.Context, plan *SearchPlan, prog *task.Progression) er
 		prog.ReportEvent("search-complete", data)
 	}
 	return nil
+}
+
+// searchRunParallel implements parallel directory traversal using a FIFO queue
+// and a bounded worker pool.
+func searchRunParallel(ctx context.Context, plan *SearchPlan, prog *task.Progression, parallelWorkers int) error {
+	// Shared state for aggregating results across workers.
+	var (
+		mu        sync.Mutex
+		scanned   int
+		matches   int
+		wg        sync.WaitGroup
+		dirQueue  = make(chan string, 1024) // Buffered channel as FIFO queue
+		pending   int32                     // Number of directories enqueued but not yet fully processed
+	)
+
+	// walkDir walks a single directory (non-recursively for subdirs, which are
+	// enqueued for other workers to process).
+	var walkDir func(root string)
+	walkDir = func(root string) {
+		err := filepath.WalkDir(root, func(path string, d iofs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				if d != nil && d.IsDir() {
+					return iofs.SkipDir
+				}
+				return nil
+			}
+			if path == root {
+				return nil
+			}
+			info, infoErr := d.Info()
+			if infoErr != nil {
+				return nil
+			}
+
+			// Atomically increment scanned count.
+			mu.Lock()
+			scanned++
+			mu.Unlock()
+
+			if d.IsDir() {
+				// Check if directory itself matches.
+				if result, ok := plan.matchDir(path, d.Name(), info); ok {
+					mu.Lock()
+					matches++
+					mu.Unlock()
+					updateMeta(plan, scanned, matches, prog)
+					if data, err := json.Marshal(result); err == nil {
+						prog.ReportEvent("search-result", data)
+					}
+				}
+				// Enqueue subdirectory for another worker to process.
+				// Non-blocking enqueue; if queue is full, process inline to avoid deadlock.
+				select {
+				case dirQueue <- path:
+					atomic.AddInt32(&pending, 1)
+				case <-ctx.Done():
+					return ctx.Err()
+				default:
+					// Queue full: process inline in current worker (no deadlock).
+					// We must increment pending before inline walk, decrement after.
+					atomic.AddInt32(&pending, 1)
+					walkDir(path)
+					atomic.AddInt32(&pending, -1)
+				}
+				// Skip descending into this directory; it will be walked by a worker
+				// (or was just walked inline).
+				return iofs.SkipDir
+			}
+
+			// Regular file: check if it matches.
+			if result, ok := plan.matchFile(path, d.Name(), info); ok {
+				mu.Lock()
+				matches++
+				mu.Unlock()
+				updateMeta(plan, scanned, matches, prog)
+				if data, err := json.Marshal(result); err == nil {
+					prog.ReportEvent("search-result", data)
+				}
+			}
+			prog.AddFile()
+			return nil
+		})
+		if err != nil && err != ctx.Err() {
+			// Log but don't abort other workers; unreadable entries are skipped.
+		}
+		atomic.AddInt32(&pending, -1)
+	}
+
+	// Worker function: pulls directories from queue, walks them, reports results.
+	worker := func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case dirPath, ok := <-dirQueue:
+				if !ok {
+					return // Queue closed, exit worker
+				}
+				walkDir(dirPath)
+			}
+		}
+	}
+
+	// Seed the queue with the root directory.
+	atomic.AddInt32(&pending, 1)
+	select {
+	case dirQueue <- plan.RootPath:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	// Start workers.
+	wg.Add(parallelWorkers)
+	for i := 0; i < parallelWorkers; i++ {
+		go worker()
+	}
+
+	// Wait for all work to complete (pending == 0), then close the queue.
+	// We poll pending instead of using a monitor goroutine to avoid races
+	// where a worker has taken a directory but not yet started processing it.
+	for atomic.LoadInt32(&pending) > 0 {
+		time.Sleep(1 * time.Millisecond)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	close(dirQueue)
+
+	// Wait for all workers to finish.
+	wg.Wait()
+
+	// Emit final completion event.
+	if data, err := json.Marshal(map[string]int{"scanned": scanned, "matches": matches}); err == nil {
+		prog.ReportEvent("search-complete", data)
+	}
+	return ctx.Err()
+}
+
+// updateMetaPreserved serializes the plan with current scanned/matches counts.
+func updateMeta(plan *SearchPlan, scanned, matches int, prog *task.Progression) {
+	planBytes, _ := json.Marshal(plan)
+	var planMap map[string]any
+	json.Unmarshal(planBytes, &planMap)
+	planMap["matches"] = matches
+	planMap["scanned"] = scanned
+	meta, _ := json.Marshal(planMap)
+	prog.SetMeta(meta)
 }
 
 // hasFileFilters reports whether any filter restricts results to files (a file
