@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"filetoaster/internal/config"
 	"filetoaster/internal/fs"
 	"filetoaster/internal/fs/ops"
 	"filetoaster/internal/service"
@@ -16,7 +17,7 @@ import (
 // the allowed roots, and the runner closes over the resolved plan. Search reuses
 // the task engine (worker pool, cancellation, SSE progress) and additionally
 // streams each match over SSE as a "search-result" event.
-func registerSearchOp(svc *service.Service, roots func() *fs.Roots) {
+func registerSearchOp(svc *service.Service, roots func() *fs.Roots, cfg *config.Config) {
 	svc.Register(service.SearchOperation, service.Op{
 		Prepare: func(body []byte) (any, []byte, error) {
 			var req ops.SearchRequest
@@ -31,7 +32,7 @@ func registerSearchOp(svc *service.Service, roots func() *fs.Roots) {
 			return plan, meta, nil
 		},
 		Run: func(ctx context.Context, spec any, prog *task.Progression) error {
-			return ops.SearchRun(ctx, spec.(*ops.SearchPlan), prog)
+			return ops.SearchRun(ctx, spec.(*ops.SearchPlan), prog, cfg.SearchParallelWorkers)
 		},
 	})
 }

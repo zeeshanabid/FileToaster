@@ -40,7 +40,7 @@ func newSearchProtocolServer(root string) (*Server, *service.Service) {
 			return plan, meta, nil
 		},
 		Run: func(ctx context.Context, spec any, prog *task.Progression) error {
-			return ops.SearchRun(ctx, spec.(*ops.SearchPlan), prog)
+			return ops.SearchRun(ctx, spec.(*ops.SearchPlan), prog, 1)
 		},
 	})
 	return NewServer(svc, logger), svc

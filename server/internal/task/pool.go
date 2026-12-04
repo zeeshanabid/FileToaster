@@ -254,6 +254,7 @@ func (p *Pool) Cancel(id string) error {
 
 	if cancel, ok := p.cancels[id]; ok {
 		cancel()
+		p.wake()
 		return nil
 	}
 	for i, j := range p.queued {

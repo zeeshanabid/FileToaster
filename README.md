@@ -189,6 +189,7 @@ The binary will be at `server/bin/server` (or `server/bin/filetoaster` in Docker
 | `decompress_buffer_size` | int | No | Decompress buffer size in MB (default 8, range 1-1000) |
 | `finalize_buffer_size` | int | No | Finalize (upload commit) buffer size in MB (default 8, range 1-1000) |
 | `download_buffer_size` | int | No | Download buffer size in MB (default 8, range 1-1000) |
+| `search_parallel_workers` | int | No | Parallel workers for a single search operation (default 1, min 1) |
 | `cookie_secure` | bool | No | Set Secure flag on session cookie; `true` for HTTPS production (default false) |
 | `session_ttl_hours` | int | No | Session time-to-live in hours (default 720 = 30 days, min 1) |
 | `session_secret` | string | **Yes** | HMAC secret for session cookies |
@@ -234,6 +235,11 @@ decompress_buffer_size: 8
 finalize_buffer_size: 8
 download_buffer_size: 8
 
+# Number of parallel workers for a single search operation. Each worker
+# processes directories from a shared FIFO queue. Default 1 (sequential).
+# Must be at least 1.
+search_parallel_workers: 1
+
 # Set Secure flag on session cookie. When true the cookie is only sent
 # over HTTPS. Default false for local HTTP development; set to true in
 # production behind TLS.
@@ -269,6 +275,7 @@ All config parameters (except `admin_password_hash`, `admin_user`) can be overri
 | `decompress_buffer_size` | `FILETOASTER_DECOMPRESS_BUFFER_SIZE` |
 | `finalize_buffer_size` | `FILETOASTER_FINALIZE_BUFFER_SIZE` |
 | `download_buffer_size` | `FILETOASTER_DOWNLOAD_BUFFER_SIZE` |
+| `search_parallel_workers` | `FILETOASTER_SEARCH_PARALLEL_WORKERS` |
 | `cookie_secure` | `FILETOASTER_COOKIE_SECURE` |
 | `session_ttl_hours` | `FILETOASTER_SESSION_TTL_HOURS` |
 | `session_secret` | `FILETOASTER_SESSION_SECRET` |

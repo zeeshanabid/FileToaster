@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-import FileIcon from './FileIcon.svelte';
-import type { FileInfo } from '$lib/fs/api';
-import { formatSize, formatDate, getFileType } from '$lib/fs/format';
+  import FileIcon from './FileIcon.svelte';
+  import type { FileInfo } from '$lib/fs/api';
+  import { formatSize, formatDate, getFileType } from '$lib/fs/format';
 
-  let { items, onClose }: { items: FileInfo[]; onClose: () => void } = $props();
+  let { items, loading, onClose }: { items: FileInfo[]; loading: boolean; onClose: () => void } = $props();
 
   let totalSize = $derived(items.reduce((sum, it) => sum + it.size, 0));
   let rootFiles = $derived(items.filter((it) => it.type === 'file').length);
@@ -68,7 +68,12 @@ import { formatSize, formatDate, getFileType } from '$lib/fs/format';
     </div>
 
     <div class="items">
-      {#if items.length === 0}
+      {#if loading}
+        <div class="loading">
+          <div class="spinner"></div>
+          <div class="loading-label">Calculating information…</div>
+        </div>
+      {:else if items.length === 0}
         <div class="empty">No information available.</div>
       {:else}
         <table class="list">
@@ -209,6 +214,30 @@ import { formatSize, formatDate, getFileType } from '$lib/fs/format';
     height: 120px;
     color: var(--text-faint);
     font-size: 13px;
+  }
+  .loading {
+    display: grid;
+    place-items: center;
+    padding: 80px 0;
+    min-height: 200px;
+    flex: 1;
+  }
+  .spinner {
+    width: 40px;
+    height: 40px;
+    border: 4px solid var(--surface-inset);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+  .loading-label {
+    margin-top: 14px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-muted);
   }
   .list {
     border-collapse: collapse;
