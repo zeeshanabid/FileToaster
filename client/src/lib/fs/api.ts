@@ -619,6 +619,7 @@ export interface UploadConfig {
   previewTextExtensions: string[];
   previewImageExtensions: string[];
   previewVideoExtensions: string[];
+  theme: string;
 }
 
 // PreviewConfig holds the previewable file extensions from the server.
@@ -782,6 +783,7 @@ export async function fetchUploadConfig(): Promise<UploadConfig> {
     previewTextExtensions?: string[];
     previewImageExtensions?: string[];
     previewVideoExtensions?: string[];
+    theme?: string;
   };
   const chunkSize =
     typeof data.uploadChunkSize === 'number' && data.uploadChunkSize > 0
@@ -797,6 +799,7 @@ export async function fetchUploadConfig(): Promise<UploadConfig> {
     previewTextExtensions: data.previewTextExtensions ?? DEFAULT_TEXT_EXTENSIONS,
     previewImageExtensions: data.previewImageExtensions ?? DEFAULT_IMAGE_EXTENSIONS,
     previewVideoExtensions: data.previewVideoExtensions ?? DEFAULT_VIDEO_EXTENSIONS,
+    theme: data.theme ?? 'indigo',
   };
 }
 

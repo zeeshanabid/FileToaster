@@ -110,7 +110,7 @@ afterEach(() => {
 
 describe('Taskbar', () => {
   it('renders the launcher, windows area, and system controls', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     // Wait for roots to load
     await waitFor(() => expect(screen.getByLabelText('FileToaster menu')).toBeInTheDocument());
     expect(screen.getByLabelText('Open windows')).toBeInTheDocument();
@@ -118,47 +118,48 @@ describe('Taskbar', () => {
   });
 
   it('shows "No windows open" when no windows are open', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByText('No windows open')).toBeInTheDocument());
   });
 
   it('shows window buttons when windows are open', async () => {
     openWindow({ name: NAME, path: ROOT });
     const list = get(windows);
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByText('Documents')).toBeInTheDocument());
     expect(screen.queryByText('No windows open')).not.toBeInTheDocument();
   });
 
   it('shows the Tasks button', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByLabelText('Tasks')).toBeInTheDocument());
   });
 
   it('shows the Change password button', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByLabelText('Change password')).toBeInTheDocument());
   });
 
   it('shows the Log out button', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByLabelText('Log out')).toBeInTheDocument());
   });
 
   it('shows the Open path in new window button between Tasks and Change password', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => {
       const system = screen.getByLabelText('System controls');
       const buttons = [...system.querySelectorAll('button.system-btn')];
-      expect(buttons.length).toBe(3);
+      expect(buttons.length).toBe(4);
       expect(buttons[0]).toHaveAttribute('aria-label', 'Open path in new window');
-      expect(buttons[1]).toHaveAttribute('aria-label', 'Change password');
-      expect(buttons[2]).toHaveAttribute('aria-label', 'Log out');
+      expect(buttons[1]).toHaveAttribute('aria-label', 'Themes');
+      expect(buttons[2]).toHaveAttribute('aria-label', 'Change password');
+      expect(buttons[3]).toHaveAttribute('aria-label', 'Log out');
     });
   });
 
   it('focuses the input when the Open path modal opens', async () => {
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByLabelText('Tasks')).toBeInTheDocument());
     
     // Click the Open path button
@@ -177,7 +178,7 @@ describe('Taskbar', () => {
     windows.set([]);
     fileTree.resetAll();
     
-    renderComp(Taskbar, { onChangePassword: changePasswordFn });
+    renderComp(Taskbar, { onChangePassword: changePasswordFn, onThemes: vi.fn() });
     await waitFor(() => expect(screen.getByLabelText('Tasks')).toBeInTheDocument());
     
     // Mock fetch for validation (second call after roots fetch)

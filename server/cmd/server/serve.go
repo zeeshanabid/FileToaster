@@ -152,6 +152,8 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 		protocol.WithUploadStaging(cfg.TMPDir, sessions, roots),
 		protocol.WithUploadSizing(cfg.UploadChunkSizeBytes(), cfg.UploadMaxConcurrentChunks),
 		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions()),
+		protocol.WithTheme(cfg.Theme),
+		protocol.WithConfigFilePath(cfg.SourcePath),
 	)
 	mux.Handle("POST /api/copy", guard.Middleware(http.HandlerFunc(taskSrv.ServeCopy)))
 	mux.Handle("POST /api/move", guard.Middleware(http.HandlerFunc(taskSrv.ServeMove)))
@@ -172,6 +174,8 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	// Upload sizing the client should use (chunk size + max concurrent chunks).
 	// Public so the SPA reads it before any session cookie exists.
 	mux.HandleFunc("GET /api/config", taskSrv.ServeConfig)
+	// Theme config update endpoint.
+	mux.Handle("POST /api/config/theme", guard.Middleware(http.HandlerFunc(taskSrv.ServeUpdateTheme)))
 	mux.Handle("GET /api/tasks", guard.Middleware(http.HandlerFunc(taskSrv.ServeTasksList)))
 	mux.Handle("POST /api/tasks/clear", guard.Middleware(http.HandlerFunc(taskSrv.ServeClearTasks)))
 	mux.Handle("GET /api/tasks/{id}", guard.Middleware(http.HandlerFunc(taskSrv.ServeTask)))

@@ -111,7 +111,8 @@ func TestPresentBufferSizes(t *testing.T) {
 		"search_parallel_workers: 1\n" +
 		"debug: false\n" +
 		"cookie_secure: false\n" +
-		"session_ttl_hours: 720\n"
+		"session_ttl_hours: 720\n" +
+		"theme: \"indigo\"\n"
 	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -9,10 +9,11 @@
   import { openWindow } from '$lib/store/windows';
   import { isWithin } from '$lib/fs/paths';
   import { fetchRoots } from '$lib/roots';
+  import { themes, selectedTheme, setTheme } from '$lib/store/theme';
 
   // Callback to open the change-password dialog. The dialog itself is owned by
   // the page root so it renders outside this taskbar's stacking context.
-  let { onChangePassword }: { onChangePassword: () => void } = $props();
+  let { onChangePassword, onThemes }: { onChangePassword: () => void; onThemes: () => void } = $props();
 
   // The taskbar only renders while authenticated, so (re)start the task engine
   // (snapshot + SSE) on mount and tear it down on logout.
@@ -29,6 +30,10 @@
   let openPathInput = $state('');
   let openPathError = $state<string | null>(null);
   let openPathInputEl: HTMLInputElement | null = $state(null);
+
+  // Themes popover state
+  let themesOpen = $state(false);
+  let themesButtonEl: HTMLButtonElement | null = $state(null);
 
   // Roots are needed for validation - fetch them using shared cached function
   let roots = $state<Array<{ name: string; path: string }>>([]);
@@ -119,6 +124,48 @@
       onInputFocus();
     }
   });
+
+  function toggleThemes() {
+    themesOpen = !themesOpen;
+  }
+
+  function closeThemes() {
+    themesOpen = false;
+  }
+
+  function selectTheme(name: string) {
+    setTheme(name);
+    closeThemes();
+    // Save theme to config via API
+    try {
+      fetch('/api/config/theme', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: name }),
+      }).catch(() => {
+        // Ignore network errors
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  // Close themes popover when clicking outside
+  function handleClickOutside(e: MouseEvent) {
+    if (themesOpen && themesButtonEl && !themesButtonEl.contains(e.target as Node)) {
+      closeThemes();
+    }
+  }
+
+  $effect(() => {
+    if (themesOpen) {
+      window.addEventListener('click', handleClickOutside, true);
+    }
+    return () => {
+      window.removeEventListener('click', handleClickOutside, true);
+    };
+  });
 </script>
 
 <div class="taskbar" role="toolbar" aria-label="FileToaster taskbar">
@@ -150,6 +197,49 @@
         </svg>
       </span>
     </button>
+    <div class="divider" aria-hidden="true"></div>
+    <button
+      type="button"
+      class="system-btn"
+      title="Themes"
+      aria-label="Themes"
+      aria-haspopup="true"
+      aria-expanded={themesOpen}
+      class:open={themesOpen}
+      bind:this={themesButtonEl}
+      onclick={toggleThemes}
+    >
+      <span class="system-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">
+          <circle cx="12" cy="12" r="5" />
+          <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+        </svg>
+      </span>
+    </button>
+    {#if themesOpen}
+      <div class="themes-popover" role="dialog" aria-label="Themes">
+        <div class="themes-popover-header">
+          Themes
+        </div>
+        <div class="themes-list">
+          {#each themes as theme (theme.name)}
+            <button
+              class="theme-option"
+              onclick={() => selectTheme(theme.name)}
+              aria-pressed={$selectedTheme === theme.name}
+            >
+              <span class="theme-color" style="background-color: {theme.mainColor};" aria-hidden="true"></span>
+              <span class="theme-name">{theme.displayName}</span>
+              {#if $selectedTheme === theme.name}
+                <svg class="theme-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true">
+                  <path d="M5 12l5 5 10-10" />
+                </svg>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
     <div class="divider" aria-hidden="true"></div>
     <button type="button" class="system-btn" title="Change password" aria-label="Change password" onclick={onChangePassword}>
       <span class="system-mark" aria-hidden="true">
@@ -299,6 +389,7 @@
     align-items: center;
     gap: 6px;
     flex: 0 0 auto;
+    position: relative;
   }
   .system-btn {
     display: inline-flex;
@@ -313,7 +404,8 @@
     cursor: pointer;
     transition: all 150ms ease;
   }
-  .system-btn:hover {
+  .system-btn:hover,
+  .system-btn.open {
     background: var(--taskbar-hover);
     border-color: rgba(255, 255, 255, 0.18);
   }
@@ -336,6 +428,85 @@
   .system-mark svg {
     width: 18px;
     height: 18px;
+  }
+
+  /* Themes Popover */
+  .themes-popover {
+    position: absolute;
+    bottom: 54px;
+    right: 0;
+    width: 240px;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow-popover);
+    padding: 12px;
+    z-index: 1001;
+    animation: popover-in 140ms ease-out;
+  }
+  @keyframes popover-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .themes-popover-header {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-faint);
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .themes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .theme-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--surface-inset);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 100ms ease;
+    text-align: left;
+    width: 100%;
+  }
+  .theme-option:hover {
+    background: var(--surface-soft);
+    border-color: var(--accent-strong);
+  }
+  .theme-option[aria-pressed='true'] {
+    background: var(--accent-strong-transparent);
+    border-color: var(--accent-strong);
+  }
+  .theme-color {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .theme-name {
+    flex: 1;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .theme-check {
+    color: var(--accent-strong);
+    flex-shrink: 0;
   }
 
   /* Open Path Modal */

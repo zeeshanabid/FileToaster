@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"filetoaster/internal/config"
 	"filetoaster/internal/fs"
 	"filetoaster/internal/fs/ops"
 	"filetoaster/internal/service"
@@ -51,6 +52,7 @@ type Server struct {
 	logger *slog.Logger
 
 	up uploadDeps
+	configFilePath string
 }
 
 // uploadDeps is the state the upload handlers need: tmpDir where sessions stage
@@ -69,6 +71,7 @@ type uploadDeps struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
+	theme            string
 }
 
 // ServerOptions configures the optional upload handlers on a Server.
@@ -80,6 +83,8 @@ type ServerOptions struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
+	theme            string
+	configFilePath   string
 }
 
 // ServerOption configures an optional part of a Server.
@@ -101,6 +106,20 @@ func WithPreviewExtensions(textExts, imageExts []string) ServerOption {
 	return func(o *ServerOptions) {
 		o.previewTextExts = textExts
 		o.previewImageExts = imageExts
+	}
+}
+
+// WithTheme sets the UI theme name advertised via ServeConfig.
+func WithTheme(theme string) ServerOption {
+	return func(o *ServerOptions) {
+		o.theme = theme
+	}
+}
+
+// WithConfigFilePath sets the path to the config file for theme updates.
+func WithConfigFilePath(path string) ServerOption {
+	return func(o *ServerOptions) {
+		o.configFilePath = path
 	}
 }
 
@@ -130,7 +149,8 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 		maxConcurrent:    o.maxConcurrent,
 		previewTextExts:  o.previewTextExts,
 		previewImageExts: o.previewImageExts,
-	}}
+		theme:            o.theme,
+	}, configFilePath: o.configFilePath}
 }
 
 type copyRequest struct {
@@ -667,6 +687,7 @@ type serverConfigResponse struct {
 	MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
 	PreviewTextExtensions  []string `json:"previewTextExtensions,omitempty"`
 	PreviewImageExtensions []string `json:"previewImageExtensions,omitempty"`
+	Theme                  string   `json:"theme"`
 }
 
 // ServeConfig returns the upload sizing the client should use: the fixed per-file
@@ -682,12 +703,45 @@ func (s *Server) ServeConfig(w http.ResponseWriter, r *http.Request) {
 	if maxConcurrent < 1 {
 		maxConcurrent = 1
 	}
+	theme := s.up.theme
+	if theme == "" {
+		theme = "indigo"
+	}
 	writeJSON(w, http.StatusOK, serverConfigResponse{
 		UploadChunkSize:        chunkSize,
 		MaxConcurrentChunks:    maxConcurrent,
 		PreviewTextExtensions:  s.up.previewTextExts,
 		PreviewImageExtensions: s.up.previewImageExts,
+		Theme:                  theme,
 	})
+}
+
+type updateThemeRequest struct {
+	Theme string `json:"theme"`
+}
+
+// ServeUpdateTheme updates the theme in the config file. It only changes the
+// theme field and leaves all other settings untouched.
+func (s *Server) ServeUpdateTheme(w http.ResponseWriter, r *http.Request) {
+	var req updateThemeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Theme != "indigo" {
+		writeError(w, http.StatusBadRequest, "invalid theme: only 'indigo' is supported")
+		return
+	}
+	if s.configFilePath == "" {
+		writeError(w, http.StatusInternalServerError, "config file path not configured")
+		return
+	}
+	if err := config.ChangeTheme(s.configFilePath, req.Theme); err != nil {
+		s.logger.Error("failed to update theme in config", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to update theme")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"theme": req.Theme})
 }
 
 // uploadProgress renders a session's resumable snapshot.
