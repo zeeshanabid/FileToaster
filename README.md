@@ -255,7 +255,7 @@ admin_password_hash: ""  # Set via FILETOASTER_ADMIN_PASSWORD env var
 
 ### Environment Variable Overrides
 
-All config parameters (except `admin_password_hash`, `admin_user`) can be overridden via environment variables:
+All config parameters (except `admin_password_hash`) can be overridden via environment variables:
 
 | Config Parameter | Environment Variable |
 |------------------|---------------------|
