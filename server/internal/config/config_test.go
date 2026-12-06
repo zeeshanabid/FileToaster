@@ -916,6 +916,7 @@ func TestValidateTheme(t *testing.T) {
 		"valid indigo":        {theme: "indigo", wantErr: false},
 		"valid mint":          {theme: "mint", wantErr: false},
 		"valid maroon":        {theme: "maroon", wantErr: false},
+		"valid orange":        {theme: "orange", wantErr: false},
 		"empty theme":         {theme: "", wantErr: true, errMatch: "theme must not be empty"},
 		"invalid theme":       {theme: "dark", wantErr: true, errMatch: "theme \"dark\" is not valid"},
 		"invalid theme caps":  {theme: "Indigo", wantErr: true, errMatch: "theme \"Indigo\" is not valid"},

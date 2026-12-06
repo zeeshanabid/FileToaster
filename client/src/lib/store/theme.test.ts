@@ -22,8 +22,8 @@ describe('theme store', () => {
     document.documentElement.removeAttribute('data-theme');
   });
 
-  it('lists Maroon first, then Mint, and Indigo last', () => {
-    expect(themes.map((t) => t.name)).toEqual(['maroon', 'mint', 'indigo']);
+  it('lists Orange first, then Maroon, Mint, and Indigo last', () => {
+    expect(themes.map((t) => t.name)).toEqual(['orange', 'maroon', 'mint', 'indigo']);
   });
 
   it('defaults to indigo', () => {
@@ -53,6 +53,7 @@ describe('theme store', () => {
   });
 
   it('getTheme returns the matching theme', () => {
+    expect(getTheme('orange').displayName).toBe('Orange');
     expect(getTheme('maroon').displayName).toBe('Maroon');
     expect(getTheme('mint').displayName).toBe('Mint');
     expect(getTheme('indigo').displayName).toBe('Indigo');

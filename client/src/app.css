@@ -212,6 +212,112 @@
   --shadow-glyph: 0 8px 22px rgba(13, 127, 90, 0.28);
 }
 
+/* Orange theme: a soft, light theme with white surfaces and warm orange
+   accents. The server bakes data-theme="orange" into the <html> tag from the
+   config file at serve time, so these overrides apply on the very first paint
+   (the :root block above carries the indigo defaults). White and near-white
+   surfaces carry orange-tinted accents, and every text colour is chosen to
+   clear WCAG AA (4.5:1) against the surface it is drawn on, including the
+   inset and striped backgrounds. */
+:root[data-theme='orange'] {
+  --surface: #ffffff;
+  --surface-soft: #fffaf4;
+  --surface-inset: #fdf0e4;
+  --border: #f4ddc8;
+  --border-strong: #e6c2a2;
+
+  --text: #422006;
+  --text-muted: #6b4423;
+  --text-faint: #7c5233;
+
+  --desktop-1: #fffcf8;
+  --desktop-2: #fff5ea;
+  --desktop-3: #fdeada;
+  --desktop-glow-1: rgba(251, 146, 60, 0.2);
+  --desktop-glow-2: rgba(253, 186, 116, 0.26);
+
+  --taskbar-bg: rgba(255, 255, 255, 0.78);
+  --taskbar-border: rgba(194, 65, 12, 0.18);
+  --taskbar-text: #422006;
+  --taskbar-muted: #6b4423;
+  --taskbar-hover: rgba(234, 88, 12, 0.1);
+  --taskbar-active: rgba(234, 88, 12, 0.16);
+  --taskbar-shadow: 0 4px 24px rgba(66, 32, 6, 0.12), 0 1px 3px rgba(66, 32, 6, 0.08);
+  --taskbar-inset: rgba(255, 255, 255, 0.7);
+
+  --accent: #ea580c;
+  --accent-strong: #c2410c;
+  --accent-2: #fb923c;
+  /* Darker orange for accent-coloured text on the light surfaces; --accent is
+     tuned for fills and icons and would fall below AA as small foreground
+     text, so text uses --accent-strong. */
+  --accent-text: #c2410c;
+  --accent-rgb: 234, 88, 12;
+  --accent-transparent: rgba(234, 88, 12, 0.12);
+  --accent-strong-transparent: rgba(194, 65, 12, 0.14);
+
+  --ok: #15803d;
+  --ok-strong: #166534;
+  --ok-transparent: rgba(21, 128, 61, 0.12);
+  --warn: #a16207;
+  --warn-transparent: rgba(161, 98, 7, 0.14);
+  --alert: #be123c;
+  --alert-strong: #9f1239;
+  --alert-transparent: rgba(190, 18, 60, 0.12);
+
+  --chrome-text: #422006;
+  --chrome-text-muted: #6b4423;
+  --chrome-text-faint: #7c5233;
+  --chrome-text-strong: #422006;
+  --chrome-label-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
+  --chrome-tile-bg: rgba(255, 255, 255, 0.66);
+  --chrome-tile-border: rgba(234, 88, 12, 0.16);
+  --chrome-tile-bg-hover: rgba(255, 255, 255, 0.92);
+  --chrome-tile-border-hover: rgba(234, 88, 12, 0.34);
+
+  --chrome-btn-bg: rgba(255, 255, 255, 0.7);
+  --chrome-btn-border: rgba(234, 88, 12, 0.18);
+  --chrome-btn-bg-hover: rgba(255, 255, 255, 0.95);
+  --chrome-btn-border-hover: rgba(234, 88, 12, 0.34);
+  --chrome-btn-inset: rgba(255, 255, 255, 0.6);
+  --chrome-btn-inset-hover: rgba(255, 255, 255, 0.8);
+  --chrome-btn-shadow: 0 2px 10px rgba(66, 32, 6, 0.12);
+  --chrome-active-border: rgba(234, 88, 12, 0.5);
+  --chrome-active-text: #422006;
+  --chrome-active-shadow: 0 2px 12px rgba(234, 88, 12, 0.22);
+  --chrome-min-bg: rgba(255, 255, 255, 0.45);
+  --chrome-min-border: rgba(234, 88, 12, 0.12);
+  --chrome-min-bg-hover: rgba(255, 255, 255, 0.7);
+  --chrome-min-border-hover: rgba(234, 88, 12, 0.24);
+
+  --launcher-bg: #ffffff;
+  --launcher-border: rgba(234, 88, 12, 0.18);
+  --launcher-shadow: 0 2px 10px rgba(234, 88, 12, 0.16);
+
+  --panel-backdrop: rgba(66, 32, 6, 0.32);
+  --panel-bg: rgba(255, 255, 255, 0.96);
+  --panel-border: rgba(234, 88, 12, 0.2);
+  --panel-text: #422006;
+  --panel-muted: #6b4423;
+  --panel-key: #c2410c;
+  --panel-row: rgba(234, 88, 12, 0.07);
+  --panel-shadow: 0 32px 90px rgba(66, 32, 6, 0.22);
+
+  --login-bg: rgba(255, 255, 255, 0.86);
+  --login-title: #422006;
+  --login-crest-bg: #ffffff;
+  --login-error-text: #8f1d33;
+  --login-error-bg: rgba(225, 29, 72, 0.1);
+  --login-error-border: rgba(225, 29, 72, 0.35);
+  --login-focus-ring: rgba(234, 88, 12, 0.22);
+
+  --scrim: rgba(66, 32, 6, 0.35);
+
+  --shadow-window: 0 24px 70px rgba(66, 32, 6, 0.16);
+  --shadow-popover: 0 16px 44px rgba(66, 32, 6, 0.14);
+  --shadow-glyph: 0 8px 22px rgba(234, 88, 12, 0.28);
+}
+
 /* Maroon theme: a deep, dark theme. The server bakes data-theme="maroon" into
    the <html> tag from the config file at serve time, so these overrides apply
    on the very first paint. Dark maroon surfaces carry maroon and gold accents,

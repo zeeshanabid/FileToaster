@@ -22,6 +22,7 @@ export const DEFAULT_THEME = 'indigo';
  * configured theme (no flash of the default while /api/config resolves).
  */
 export const themes: Theme[] = [
+  { name: 'orange', displayName: 'Orange', mainColor: '#ea580c' },
   { name: 'maroon', displayName: 'Maroon', mainColor: '#9e2a2b' },
   { name: 'mint', displayName: 'Mint', mainColor: '#0d7f5a' },
   { name: 'indigo', displayName: 'Indigo', mainColor: '#6366f1' },
