@@ -19,6 +19,7 @@ describe('Preview Config', () => {
     previewTextExtensions: ['txt', 'md', 'json', 'go', 'py', 'rs'],
     previewImageExtensions: ['jpg', 'png', 'gif', 'webp', 'svg'],
     previewVideoExtensions: ['mp4', 'webm', 'mov'],
+    theme: 'indigo',
   };
 
   describe('getPreviewConfig', () => {

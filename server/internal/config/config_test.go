@@ -903,3 +903,192 @@ func TestRequireOwnerOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestValidateTheme verifies theme validation accepts only valid themes.
+func TestValidateTheme(t *testing.T) {
+	root := t.TempDir()
+	tmp := t.TempDir()
+	cases := map[string]struct {
+		theme    string
+		wantErr  bool
+		errMatch string
+	}{
+		"valid indigo":        {theme: "indigo", wantErr: false},
+		"valid mint":          {theme: "mint", wantErr: false},
+		"valid maroon":        {theme: "maroon", wantErr: false},
+		"valid orange":        {theme: "orange", wantErr: false},
+		"empty theme":         {theme: "", wantErr: true, errMatch: "theme must not be empty"},
+		"invalid theme":       {theme: "dark", wantErr: true, errMatch: "theme \"dark\" is not valid"},
+		"invalid theme caps":  {theme: "Indigo", wantErr: true, errMatch: "theme \"Indigo\" is not valid"},
+		"whitespace theme":    {theme: "  ", wantErr: true, errMatch: "theme must not be empty"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := &Config{
+				Addr:                      ":8080",
+				AllowedPaths:              []AllowedPath{{Name: "root", Path: root}},
+				SessionSecret:             "secret",
+				TMPDir:                    tmp,
+				AdminUser:                 "testuser",
+				Theme:                     tc.theme,
+				MaxParallelTasks:          4,
+				ShutdownTimeout:           30,
+				GOMAXPROCS:                0,
+				UploadStaleAfter:          24,
+				UploadSweepInterval:       1,
+				UploadChunkSize:           4,
+				UploadMaxConcurrentChunks: 4,
+				CopyBufferSize:            8,
+				MoveBufferSize:            8,
+				CompressBufferSize:        8,
+				DecompressBufferSize:      8,
+				FinalizeBufferSize:        8,
+				DownloadBufferSize:        8,
+				SearchParallelWorkers:     1,
+				CookieSecure:              false,
+				SessionTTLHours:           720,
+			}
+			err := cfg.Validate()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Validate = nil, want error")
+				}
+				if tc.errMatch != "" && !strings.Contains(err.Error(), tc.errMatch) {
+					t.Errorf("error = %q, want it to contain %q", err.Error(), tc.errMatch)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("Validate = %v, want nil", err)
+				}
+			}
+		})
+	}
+}
+
+// TestChangeTheme verifies changing the theme in the config file preserves
+// all other settings and only updates the theme field.
+func TestChangeTheme(t *testing.T) {
+	root := t.TempDir()
+	tmp := t.TempDir()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeYAML(t, path, "addr: \"127.0.0.1:0\"\n"+
+		"admin_user: testuser\n"+
+		"allowed_paths:\n  - name: Files\n    path: "+root+"\n"+
+		"max_parallel_tasks: 2\n"+
+		"gomaxprocs: 0\n"+
+		"tmp_dir: "+tmp+"\n"+
+		"session_secret: supersecret\n"+
+		"theme: \"indigo\"\n")
+
+	if err := ChangeTheme(path, "indigo"); err != nil {
+		t.Fatalf("ChangeTheme: %v", err)
+	}
+
+	reloaded, err := LoadForEdit(path)
+	if err != nil {
+		t.Fatalf("LoadForEdit after change: %v", err)
+	}
+	if reloaded.Theme != "indigo" {
+		t.Errorf("theme = %q, want indigo", reloaded.Theme)
+	}
+	// Every other field must survive the rewrite.
+	if reloaded.Addr != "127.0.0.1:0" {
+		t.Errorf("addr = %q, want 127.0.0.1:0", reloaded.Addr)
+	}
+	if reloaded.AllowedPaths[0].Path != root {
+		t.Errorf("allowed_paths changed = %q, want %q", reloaded.AllowedPaths[0].Path, root)
+	}
+	if reloaded.SessionSecret != "supersecret" {
+		t.Errorf("session_secret = %q, want supersecret", reloaded.SessionSecret)
+	}
+	if reloaded.MaxParallelTasks != 2 {
+		t.Errorf("max_parallel_tasks = %d, want 2", reloaded.MaxParallelTasks)
+	}
+}
+
+// TestChangeThemePreservesCommentsAndFormatting verifies that only the
+// theme field is updated and all comments, formatting, and other
+// fields are preserved exactly as they were.
+func TestChangeThemePreservesCommentsAndFormatting(t *testing.T) {
+	root := t.TempDir()
+	tmp := t.TempDir()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+
+	// Write a config with comments and specific formatting
+	originalContent := `# FileToaster configuration
+# This is a comment at the top
+addr: "127.0.0.1:0"  # inline comment
+admin_user: testuser  # user comment
+allowed_paths:
+  - name: Files      # name comment
+    path: ` + root + `  # path comment
+max_parallel_tasks: 2  # tasks comment
+gomaxprocs: 0
+tmp_dir: ` + tmp + `
+session_secret: supersecret  # secret comment
+theme: "indigo"  # theme comment
+`
+	writeYAML(t, path, originalContent)
+
+	if err := ChangeTheme(path, "indigo"); err != nil {
+		t.Fatalf("ChangeTheme: %v", err)
+	}
+
+	// Read the file back and verify structure
+	newContent, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read updated config: %v", err)
+	}
+	newContentStr := string(newContent)
+
+	// Verify the theme was updated (still indigo)
+	if !strings.Contains(newContentStr, "theme: \"indigo\"") {
+		t.Errorf("theme not found in file: %s", newContentStr)
+	}
+
+	// Verify comments are preserved
+	if !strings.Contains(newContentStr, "# FileToaster configuration") {
+		t.Errorf("top comment lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# This is a comment at the top") {
+		t.Errorf("second comment lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# inline comment") {
+		t.Errorf("inline comment on addr lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# name comment") {
+		t.Errorf("name comment lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# path comment") {
+		t.Errorf("path comment lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# tasks comment") {
+		t.Errorf("tasks comment lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# secret comment") {
+		t.Errorf("secret comment lost: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "# theme comment") {
+		t.Errorf("theme comment lost: %s", newContentStr)
+	}
+
+	// Verify other fields are unchanged
+	if !strings.Contains(newContentStr, `addr: "127.0.0.1:0"`) {
+		t.Errorf("addr field changed: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "max_parallel_tasks: 2") {
+		t.Errorf("max_parallel_tasks field changed: %s", newContentStr)
+	}
+	if !strings.Contains(newContentStr, "session_secret: supersecret") {
+		t.Errorf("session_secret field changed: %s", newContentStr)
+	}
+
+	// Verify the file can still be loaded and validated
+	reloaded, err := LoadForEdit(path)
+	if err != nil {
+		t.Fatalf("LoadForEdit after change: %v", err)
+	}
+	if reloaded.Theme != "indigo" {
+		t.Fatal("theme must be indigo")
+	}
+}

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"filetoaster"
+	iofs "io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -152,6 +155,8 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 		protocol.WithUploadStaging(cfg.TMPDir, sessions, roots),
 		protocol.WithUploadSizing(cfg.UploadChunkSizeBytes(), cfg.UploadMaxConcurrentChunks),
 		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions()),
+		protocol.WithTheme(cfg.Theme),
+		protocol.WithConfigFilePath(cfg.SourcePath),
 	)
 	mux.Handle("POST /api/copy", guard.Middleware(http.HandlerFunc(taskSrv.ServeCopy)))
 	mux.Handle("POST /api/move", guard.Middleware(http.HandlerFunc(taskSrv.ServeMove)))
@@ -172,6 +177,8 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	// Upload sizing the client should use (chunk size + max concurrent chunks).
 	// Public so the SPA reads it before any session cookie exists.
 	mux.HandleFunc("GET /api/config", taskSrv.ServeConfig)
+	// Theme config update endpoint.
+	mux.Handle("POST /api/config/theme", guard.Middleware(http.HandlerFunc(taskSrv.ServeUpdateTheme)))
 	mux.Handle("GET /api/tasks", guard.Middleware(http.HandlerFunc(taskSrv.ServeTasksList)))
 	mux.Handle("POST /api/tasks/clear", guard.Middleware(http.HandlerFunc(taskSrv.ServeClearTasks)))
 	mux.Handle("GET /api/tasks/{id}", guard.Middleware(http.HandlerFunc(taskSrv.ServeTask)))
@@ -184,6 +191,15 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 
 	files := http.FileServer(http.FS(filetoaster.Assets))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Serve the SPA entry page with the configured theme baked into the
+		// <html> tag (data-theme="..."). The theme's CSS variables are selected
+		// by that attribute in app.css, so the browser paints the theme from the
+		// config file on the very first frame — no flash of the default theme
+		// while the client waits for /api/config to resolve.
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			serveIndexWithTheme(w, taskSrv.CurrentTheme())
+			return
+		}
 		files.ServeHTTP(w, r)
 	})
 
@@ -243,4 +259,40 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	}
 	logger.Info("server stopped")
 	return nil
+}
+
+// existingDataTheme matches a data-theme attribute (with optional leading
+// whitespace) so it can be stripped before re-injection, keeping the injection
+// idempotent even if the built page ever carries one.
+var existingDataTheme = regexp.MustCompile(`\s*data-theme="[^"]*"`)
+
+// serveIndexWithTheme serves the embedded SPA entry page with the active theme
+// injected into the <html> tag as a data-theme attribute. The theme's CSS
+// variables live in app.css under [data-theme="..."] selectors, so the browser
+// paints the configured theme on the first frame instead of flashing the
+// default until the client-side config fetch resolves.
+func serveIndexWithTheme(w http.ResponseWriter, theme string) {
+	data, err := iofs.ReadFile(filetoaster.Assets, "index.html")
+	if err != nil {
+		http.Error(w, "frontend assets not available", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// The page varies with the configured theme, so it must not be served stale
+	// across theme changes.
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write([]byte(injectThemeAttribute(string(data), theme)))
+}
+
+// injectThemeAttribute sets data-theme="<theme>" on the root <html> tag,
+// replacing any existing value so repeated injection never doubles the
+// attribute. If no <html> tag is present the input is returned unchanged.
+func injectThemeAttribute(html, theme string) string {
+	html = existingDataTheme.ReplaceAllString(html, "")
+	const open = "<html"
+	i := strings.Index(html, open)
+	if i < 0 {
+		return html
+	}
+	return html[:i+len(open)] + ` data-theme="` + theme + `"` + html[i+len(open):]
 }

@@ -126,6 +126,9 @@ type Config struct {
 	// SessionTTLHours is the session time-to-live in hours. Defaults to 720 (30 days).
 	SessionTTLHours int `yaml:"session_ttl_hours"`
 
+	// Theme is the UI theme name. Defaults to "indigo".
+	Theme string `yaml:"theme"`
+
 	// SourcePath records the file this config was loaded from.
 	SourcePath string `yaml:"-"`
 
@@ -175,6 +178,7 @@ func DefaultConfig() *Config {
 		SearchParallelWorkers:     1, // 1 = sequential (default)
 		CookieSecure:              false,
 		SessionTTLHours:           720, // 30 days
+		Theme:                     "indigo",
 	}
 	cfg.computeByteSizes()
 	return cfg
@@ -359,6 +363,8 @@ session_ttl_hours: 720
 # over HTTPS. Default false for local HTTP development; set to true in
 # production behind TLS.
 cookie_secure: false
+# UI theme name. Supported themes: "indigo" (default), "mint", "maroon", "orange".
+theme: "indigo"
 # Session secret signs the login cookie. A random value was generated here;
 # you can also override it via the FILETOASTER_SESSION_SECRET env var.
 session_secret: %s
@@ -536,6 +542,56 @@ func ChangeAdminPassword(path, newHash string) error {
 	return os.Rename(tmp, path)
 }
 
+// ChangeTheme persists the theme name in the config file at path, leaving every
+// other setting untouched. If the theme key doesn't exist, it adds it at the end.
+func ChangeTheme(path, theme string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("config file %q is not readable: %w", path, err)
+	}
+
+	var node yaml.Node
+	if err := yaml.Unmarshal(data, &node); err != nil {
+		return fmt.Errorf("config file %q is not valid YAML: %w", path, err)
+	}
+
+	if err := updateTheme(&node, theme); err != nil {
+		return fmt.Errorf("update theme: %w", err)
+	}
+
+	newData, err := yaml.Marshal(&node)
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, newData, ConfigFileMode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// updateTheme finds the theme key in the YAML node tree and updates its value
+// to the new theme, preserving all comments and formatting. If the key doesn't
+// exist, it adds it at the end of the root mapping.
+func updateTheme(node *yaml.Node, newTheme string) error {
+	if node.Kind != yaml.DocumentNode {
+		return errors.New("expected document node")
+	}
+	for _, doc := range node.Content {
+		if err := updateMappingNode(doc, "theme", newTheme); err != nil {
+			return err
+		}
+		// If the key was not found in the root mapping, add it at the end
+		if !hasKey(doc, "theme") {
+			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "theme"}
+			valueNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: newTheme}
+			doc.Content = append(doc.Content, keyNode, valueNode)
+		}
+	}
+	return nil
+}
+
 // updateAdminPasswordHash finds the admin_password_hash key in the YAML node
 // tree and updates its value to newHash, preserving all comments and formatting.
 // If the key doesn't exist, it adds it at the end of the root mapping.
@@ -711,6 +767,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("FILETOASTER_ADMIN_USER"); v != "" {
 		c.AdminUser = v
+	}
+	if v := os.Getenv("FILETOASTER_THEME"); v != "" {
+		c.Theme = v
 	}
 }
 
@@ -911,6 +970,11 @@ func (c *Config) Validate() error {
 	}
 	if c.SessionTTLHours < 1 {
 		errs = append(errs, "session_ttl_hours must be at least 1")
+	}
+	if strings.TrimSpace(c.Theme) == "" {
+		errs = append(errs, "theme must not be empty")
+	} else if c.Theme != "indigo" && c.Theme != "mint" && c.Theme != "maroon" && c.Theme != "orange" {
+		errs = append(errs, fmt.Sprintf("theme %q is not valid; supported themes are 'indigo', 'mint', 'maroon' and 'orange'", c.Theme))
 	}
 
 	if len(errs) > 0 {

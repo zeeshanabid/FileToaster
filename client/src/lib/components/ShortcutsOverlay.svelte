@@ -103,7 +103,7 @@
     align-items: center;
     justify-content: center;
     padding: 32px;
-    background: rgba(8, 11, 22, 0.55);
+    background: var(--panel-backdrop);
     backdrop-filter: blur(10px) saturate(120%);
     -webkit-backdrop-filter: blur(10px) saturate(120%);
     animation: shortcuts-fade-in 120ms ease;
@@ -121,11 +121,11 @@
     max-height: min(80vh, 720px);
     overflow: auto;
     padding: 26px 30px 30px;
-    background: rgba(15, 23, 42, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
     border-radius: 18px;
-    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.55);
-    color: #e2e8f0;
+    box-shadow: var(--panel-shadow);
+    color: var(--panel-text);
     font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     backdrop-filter: blur(22px) saturate(150%);
     -webkit-backdrop-filter: blur(22px) saturate(150%);
@@ -149,17 +149,18 @@
     gap: 16px;
     margin-bottom: 18px;
     padding-bottom: 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    border-bottom: 1px solid var(--panel-border);
   }
   .shortcuts-head h2 {
     margin: 0;
     font-size: 18px;
     font-weight: 700;
     letter-spacing: 0.01em;
+    color: var(--panel-text);
   }
   .shortcuts-close-hint {
     font-size: 12px;
-    color: #94a3b8;
+    color: var(--panel-muted);
     white-space: nowrap;
   }
   .shortcuts-list {
@@ -179,10 +180,10 @@
     border-radius: 8px;
   }
   .shortcut:nth-child(odd) {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--panel-row);
   }
   .shortcut-keys {
-    color: #a5b4fc;
+    color: var(--panel-key);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 13.5px;
     font-weight: 700;
@@ -190,7 +191,7 @@
     white-space: nowrap;
   }
   .shortcut-desc {
-    color: #e2e8f0;
+    color: var(--panel-text);
     font-size: 13.5px;
     line-height: 1.4;
   }

@@ -330,21 +330,21 @@ function statusLabel(status: Task['status']): string {
     gap: 7px;
     height: 38px;
     padding: 0 12px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--chrome-btn-bg);
+    border: 1px solid var(--chrome-btn-border);
     border-radius: 10px;
     color: var(--taskbar-text);
     cursor: pointer;
     transition: all 150ms ease;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    box-shadow: inset 0 1px 0 var(--chrome-btn-inset);
   }
   .tasks-button:hover,
   .tasks-button.open {
-    background: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.18);
+    background: var(--chrome-btn-bg-hover);
+    border-color: var(--chrome-btn-border-hover);
     box-shadow:
-      0 2px 10px rgba(0, 0, 0, 0.2),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      var(--chrome-btn-shadow),
+      inset 0 1px 0 var(--chrome-btn-inset-hover);
   }
   .tasks-button:focus-visible {
     outline: 2px solid var(--accent);
@@ -419,7 +419,7 @@ function statusLabel(status: Task['status']): string {
     text-transform: none;
     letter-spacing: 0;
     font-weight: 600;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .empty {
     font-size: 13px;
@@ -464,7 +464,7 @@ function statusLabel(status: Task['status']): string {
     flex: none;
   }
   .status-running {
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .status-queued {
     color: var(--text-muted);
@@ -693,7 +693,7 @@ function statusLabel(status: Task['status']): string {
     width: 20px;
     height: 20px;
     flex-shrink: 0;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .notification-text {
     flex: 1;

@@ -16,8 +16,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"filetoaster/internal/config"
 	"filetoaster/internal/fs"
 	"filetoaster/internal/fs/ops"
 	"filetoaster/internal/service"
@@ -50,7 +52,15 @@ type Server struct {
 	svc    *service.Service
 	logger *slog.Logger
 
-	up uploadDeps
+	up             uploadDeps
+	configFilePath string
+
+	// themeMu guards theme, the active UI theme name. It is initialised from
+	// the config at construction and updated whenever the theme changes via
+	// ServeUpdateTheme, so the SPA entry page can be served with the right
+	// data-theme on every load (first-render theming).
+	themeMu sync.RWMutex
+	theme   string
 }
 
 // uploadDeps is the state the upload handlers need: tmpDir where sessions stage
@@ -80,6 +90,8 @@ type ServerOptions struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
+	theme            string
+	configFilePath   string
 }
 
 // ServerOption configures an optional part of a Server.
@@ -104,6 +116,20 @@ func WithPreviewExtensions(textExts, imageExts []string) ServerOption {
 	}
 }
 
+// WithTheme sets the UI theme name advertised via ServeConfig.
+func WithTheme(theme string) ServerOption {
+	return func(o *ServerOptions) {
+		o.theme = theme
+	}
+}
+
+// WithConfigFilePath sets the path to the config file for theme updates.
+func WithConfigFilePath(path string) ServerOption {
+	return func(o *ServerOptions) {
+		o.configFilePath = path
+	}
+}
+
 // WithUploadSizing advertises the upload sizing the client should use: the fixed
 // per-file chunk size in bytes and the maximum number of chunks to upload at once
 // (a global limit across every file and session). ServeConfig returns these.
@@ -122,15 +148,42 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 	for _, opt := range opts {
 		opt(o)
 	}
-	return &Server{svc: svc, logger: logger, up: uploadDeps{
-		tmpDir:           o.tmpDir,
-		sessions:         o.sessions,
-		roots:            o.roots,
-		chunkSize:        o.chunkSize,
-		maxConcurrent:    o.maxConcurrent,
-		previewTextExts:  o.previewTextExts,
-		previewImageExts: o.previewImageExts,
-	}}
+	theme := o.theme
+	if theme == "" {
+		theme = "indigo"
+	}
+	s := &Server{
+		svc:            svc,
+		logger:         logger,
+		up: uploadDeps{
+			tmpDir:           o.tmpDir,
+			sessions:         o.sessions,
+			roots:            o.roots,
+			chunkSize:        o.chunkSize,
+			maxConcurrent:    o.maxConcurrent,
+			previewTextExts:  o.previewTextExts,
+			previewImageExts: o.previewImageExts,
+		},
+		configFilePath: o.configFilePath,
+		theme:          theme,
+	}
+	return s
+}
+
+// CurrentTheme returns the active UI theme name. It reflects config-file changes
+// made through ServeUpdateTheme so the SPA entry page can bake the theme into
+// the served HTML on first render.
+func (s *Server) CurrentTheme() string {
+	s.themeMu.RLock()
+	defer s.themeMu.RUnlock()
+	return s.theme
+}
+
+// setTheme updates the active theme. Callers must have already validated name.
+func (s *Server) setTheme(name string) {
+	s.themeMu.Lock()
+	defer s.themeMu.Unlock()
+	s.theme = name
 }
 
 type copyRequest struct {
@@ -667,6 +720,7 @@ type serverConfigResponse struct {
 	MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
 	PreviewTextExtensions  []string `json:"previewTextExtensions,omitempty"`
 	PreviewImageExtensions []string `json:"previewImageExtensions,omitempty"`
+	Theme                  string   `json:"theme"`
 }
 
 // ServeConfig returns the upload sizing the client should use: the fixed per-file
@@ -682,12 +736,45 @@ func (s *Server) ServeConfig(w http.ResponseWriter, r *http.Request) {
 	if maxConcurrent < 1 {
 		maxConcurrent = 1
 	}
+	theme := s.CurrentTheme()
 	writeJSON(w, http.StatusOK, serverConfigResponse{
 		UploadChunkSize:        chunkSize,
 		MaxConcurrentChunks:    maxConcurrent,
 		PreviewTextExtensions:  s.up.previewTextExts,
 		PreviewImageExtensions: s.up.previewImageExts,
+		Theme:                  theme,
 	})
+}
+
+type updateThemeRequest struct {
+	Theme string `json:"theme"`
+}
+
+// ServeUpdateTheme updates the theme in the config file. It only changes the
+// theme field and leaves all other settings untouched.
+func (s *Server) ServeUpdateTheme(w http.ResponseWriter, r *http.Request) {
+	var req updateThemeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Theme != "indigo" && req.Theme != "mint" && req.Theme != "maroon" && req.Theme != "orange" {
+		writeError(w, http.StatusBadRequest, "invalid theme: supported themes are 'indigo', 'mint', 'maroon' and 'orange'")
+		return
+	}
+	if s.configFilePath == "" {
+		writeError(w, http.StatusInternalServerError, "config file path not configured")
+		return
+	}
+	if err := config.ChangeTheme(s.configFilePath, req.Theme); err != nil {
+		s.logger.Error("failed to update theme in config", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to update theme")
+		return
+	}
+	// Keep the in-memory theme in sync so the next index.html load bakes the
+	// new theme into the served HTML (first-render theming without a restart).
+	s.setTheme(req.Theme)
+	writeJSON(w, http.StatusOK, map[string]string{"theme": req.Theme})
 }
 
 // uploadProgress renders a session's resumable snapshot.

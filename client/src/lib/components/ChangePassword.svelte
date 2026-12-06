@@ -266,8 +266,8 @@
   .warning code {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11px;
-    color: var(--accent-strong);
-    background: rgba(129, 140, 248, 0.16);
+    color: var(--accent-text);
+    background: var(--accent-transparent);
     padding: 1px 5px;
     border-radius: 5px;
   }

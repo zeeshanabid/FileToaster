@@ -51,7 +51,7 @@
     width: 100%;
     max-width: 340px;
     padding: 32px 30px 26px;
-    background: rgba(15, 23, 42, 0.55);
+    background: var(--login-bg);
     border: 1px solid var(--taskbar-border);
     border-radius: 20px;
     backdrop-filter: blur(16px);
@@ -69,7 +69,7 @@
     height: 96px;
     border-radius: 16px;
     padding: 8px;
-    background: #fff;
+    background: var(--login-crest-bg);
     margin: 2px auto 8px;
   }
 
@@ -83,7 +83,7 @@
     font-size: 22px;
     font-weight: 700;
     text-align: center;
-    color: #fff;
+    color: var(--login-title);
   }
 
   .subtitle {
@@ -102,9 +102,9 @@
     margin: 0;
     font-size: 13px;
     line-height: 1.5;
-    color: #ffe4e6;
-    background: rgba(244, 63, 94, 0.16);
-    border: 1px solid rgba(244, 63, 94, 0.45);
+    color: var(--login-error-text);
+    background: var(--login-error-bg);
+    border: 1px solid var(--login-error-border);
     border-radius: 10px;
     padding: 8px 12px;
     backdrop-filter: blur(6px);
@@ -132,7 +132,7 @@
   .field input:focus {
     outline: none;
     border-color: var(--accent);
-    box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.25);
+    box-shadow: 0 0 0 3px var(--login-focus-ring);
   }
 
   .submit {
