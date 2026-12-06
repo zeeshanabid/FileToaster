@@ -186,7 +186,6 @@
 
   <div class="system" role="group" aria-label="System controls">
     <RunningTaskIcon />
-    <div class="divider" aria-hidden="true"></div>
     <button type="button" class="system-btn" title="Open path in new window" aria-label="Open path in new window" onclick={openOpenPathModal}>
       <span class="system-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">
@@ -197,7 +196,6 @@
         </svg>
       </span>
     </button>
-    <div class="divider" aria-hidden="true"></div>
     <button
       type="button"
       class="system-btn"
@@ -240,7 +238,6 @@
         </div>
       </div>
     {/if}
-    <div class="divider" aria-hidden="true"></div>
     <button type="button" class="system-btn" title="Change password" aria-label="Change password" onclick={onChangePassword}>
       <span class="system-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="100%" height="100%">
@@ -332,9 +329,8 @@
     border-radius: 18px;
     z-index: 1000;
     box-shadow:
-      0 4px 24px rgba(0, 0, 0, 0.3),
-      0 1px 3px rgba(0, 0, 0, 0.2),
-      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      var(--taskbar-shadow),
+      inset 0 1px 0 var(--taskbar-inset);
   }
 
   /* Launcher / Brand area */
@@ -342,11 +338,11 @@
     display: inline-flex;
     align-items: center;
     padding: 6px 6px;
-    background: #fff;
-    border: 1px solid rgba(113, 56, 245, 0.15);
+    background: var(--launcher-bg);
+    border: 1px solid var(--launcher-border);
     border-radius: 11px;
     cursor: pointer;
-    box-shadow: 0 2px 10px rgba(113, 56, 245, 0.16);
+    box-shadow: var(--launcher-shadow);
     flex-shrink: 0;
   }
   .launcher-logo {
@@ -397,8 +393,8 @@
     justify-content: center;
     width: 38px;
     height: 38px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--chrome-btn-bg);
+    border: 1px solid var(--chrome-btn-border);
     border-radius: 10px;
     color: var(--taskbar-text);
     cursor: pointer;
@@ -406,8 +402,8 @@
   }
   .system-btn:hover,
   .system-btn.open {
-    background: var(--taskbar-hover);
-    border-color: rgba(255, 255, 255, 0.18);
+    background: var(--chrome-btn-bg-hover);
+    border-color: var(--chrome-btn-border-hover);
   }
   .system-btn[aria-label='Log out']:hover {
     color: var(--alert);
@@ -513,7 +509,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--scrim);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     z-index: 100;
@@ -621,19 +617,19 @@
     transition: background 100ms ease, color 100ms ease;
   }
   .modal-btn.cancel {
-    background: #f1f5f9;
-    border: 1px solid #94a3b8;
-    color: #0f172a;
+    background: var(--surface-inset);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
   }
   .modal-btn.cancel:hover {
-    background: #e2e8f0;
-    border-color: #818cf8;
-    color: #0f172a;
-    box-shadow: 0 1px 4px rgba(99, 102, 241, 0.15);
+    background: var(--border);
+    border-color: var(--accent);
+    color: var(--text);
+    box-shadow: 0 1px 4px rgba(var(--accent-rgb), 0.15);
   }
   .modal-btn.cancel:active {
     transform: scale(0.98);
-    background: #cbd5e1;
+    background: var(--border-strong);
   }
   .modal-btn.confirm {
     background: var(--accent-strong);

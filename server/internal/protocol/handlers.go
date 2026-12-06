@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"filetoaster/internal/config"
@@ -51,8 +52,15 @@ type Server struct {
 	svc    *service.Service
 	logger *slog.Logger
 
-	up uploadDeps
+	up             uploadDeps
 	configFilePath string
+
+	// themeMu guards theme, the active UI theme name. It is initialised from
+	// the config at construction and updated whenever the theme changes via
+	// ServeUpdateTheme, so the SPA entry page can be served with the right
+	// data-theme on every load (first-render theming).
+	themeMu sync.RWMutex
+	theme   string
 }
 
 // uploadDeps is the state the upload handlers need: tmpDir where sessions stage
@@ -71,7 +79,6 @@ type uploadDeps struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
-	theme            string
 }
 
 // ServerOptions configures the optional upload handlers on a Server.
@@ -141,16 +148,42 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 	for _, opt := range opts {
 		opt(o)
 	}
-	return &Server{svc: svc, logger: logger, up: uploadDeps{
-		tmpDir:           o.tmpDir,
-		sessions:         o.sessions,
-		roots:            o.roots,
-		chunkSize:        o.chunkSize,
-		maxConcurrent:    o.maxConcurrent,
-		previewTextExts:  o.previewTextExts,
-		previewImageExts: o.previewImageExts,
-		theme:            o.theme,
-	}, configFilePath: o.configFilePath}
+	theme := o.theme
+	if theme == "" {
+		theme = "indigo"
+	}
+	s := &Server{
+		svc:            svc,
+		logger:         logger,
+		up: uploadDeps{
+			tmpDir:           o.tmpDir,
+			sessions:         o.sessions,
+			roots:            o.roots,
+			chunkSize:        o.chunkSize,
+			maxConcurrent:    o.maxConcurrent,
+			previewTextExts:  o.previewTextExts,
+			previewImageExts: o.previewImageExts,
+		},
+		configFilePath: o.configFilePath,
+		theme:          theme,
+	}
+	return s
+}
+
+// CurrentTheme returns the active UI theme name. It reflects config-file changes
+// made through ServeUpdateTheme so the SPA entry page can bake the theme into
+// the served HTML on first render.
+func (s *Server) CurrentTheme() string {
+	s.themeMu.RLock()
+	defer s.themeMu.RUnlock()
+	return s.theme
+}
+
+// setTheme updates the active theme. Callers must have already validated name.
+func (s *Server) setTheme(name string) {
+	s.themeMu.Lock()
+	defer s.themeMu.Unlock()
+	s.theme = name
 }
 
 type copyRequest struct {
@@ -703,10 +736,7 @@ func (s *Server) ServeConfig(w http.ResponseWriter, r *http.Request) {
 	if maxConcurrent < 1 {
 		maxConcurrent = 1
 	}
-	theme := s.up.theme
-	if theme == "" {
-		theme = "indigo"
-	}
+	theme := s.CurrentTheme()
 	writeJSON(w, http.StatusOK, serverConfigResponse{
 		UploadChunkSize:        chunkSize,
 		MaxConcurrentChunks:    maxConcurrent,
@@ -728,8 +758,8 @@ func (s *Server) ServeUpdateTheme(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Theme != "indigo" {
-		writeError(w, http.StatusBadRequest, "invalid theme: only 'indigo' is supported")
+	if req.Theme != "indigo" && req.Theme != "mint" {
+		writeError(w, http.StatusBadRequest, "invalid theme: supported themes are 'indigo' and 'mint'")
 		return
 	}
 	if s.configFilePath == "" {
@@ -741,6 +771,9 @@ func (s *Server) ServeUpdateTheme(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update theme")
 		return
 	}
+	// Keep the in-memory theme in sync so the next index.html load bakes the
+	// new theme into the served HTML (first-render theming without a restart).
+	s.setTheme(req.Theme)
 	writeJSON(w, http.StatusOK, map[string]string{"theme": req.Theme})
 }
 

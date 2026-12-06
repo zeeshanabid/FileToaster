@@ -1757,6 +1757,71 @@ theme: "indigo"
 	}
 }
 
+// TestCurrentThemeTracksConfigUpdates verifies the in-memory theme used to bake
+// data-theme into the served index.html starts at the configured value and
+// follows ServeUpdateTheme, so a reload picks up the new theme without a restart.
+func TestCurrentThemeTracksConfigUpdates(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	configPath := filepath.Join(parent, "config.yaml")
+	configContent := `addr: ":8080"
+allowed_paths:
+  - name: Files
+    path: ` + parent + `
+session_secret: test-secret-12345678901234567890123456789012
+admin_user: admin
+admin_password_hash: ""
+theme: "indigo"
+`
+	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	srv := NewServer(svc, logger,
+		WithTheme("indigo"),
+		WithUploadStaging(tmpDir, sessions, resolve),
+		WithConfigFilePath(configPath),
+	)
+
+	if got := srv.CurrentTheme(); got != "indigo" {
+		t.Fatalf("CurrentTheme() = %q, want indigo", got)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/config/theme", strings.NewReader(`{"theme":"mint"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeUpdateTheme(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	if got := srv.CurrentTheme(); got != "mint" {
+		t.Errorf("CurrentTheme() after update = %q, want mint", got)
+	}
+
+	// ServeConfig must advertise the same updated theme.
+	cfgRec := httptest.NewRecorder()
+	srv.ServeConfig(cfgRec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var cfg struct {
+		Theme string `json:"theme"`
+	}
+	if err := json.Unmarshal(cfgRec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if cfg.Theme != "mint" {
+		t.Errorf("ServeConfig theme = %q, want mint", cfg.Theme)
+	}
+}
+
 func TestServeUpdateThemeInvalidTheme(t *testing.T) {
 	parent := t.TempDir()
 	tmpDir := filepath.Join(parent, "tmp")
@@ -1796,8 +1861,8 @@ theme: "indigo"
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "invalid theme: only 'indigo' is supported") {
-		t.Errorf("error message = %s, want contains 'invalid theme: only 'indigo' is supported'", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "invalid theme: supported themes are 'indigo' and 'mint'") {
+		t.Errorf("error message = %s, want contains 'invalid theme: supported themes are 'indigo' and 'mint''", rec.Body.String())
 	}
 }
 

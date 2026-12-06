@@ -140,7 +140,7 @@
     padding: 20px;
   }
   .loading {
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--chrome-text-muted);
     font-size: 14px;
     letter-spacing: 0.02em;
   }

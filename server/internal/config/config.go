@@ -363,7 +363,7 @@ session_ttl_hours: 720
 # over HTTPS. Default false for local HTTP development; set to true in
 # production behind TLS.
 cookie_secure: false
-# UI theme name. Currently only "indigo" is supported.
+# UI theme name. Supported themes: "indigo" (default), "mint".
 theme: "indigo"
 # Session secret signs the login cookie. A random value was generated here;
 # you can also override it via the FILETOASTER_SESSION_SECRET env var.
@@ -973,8 +973,8 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Theme) == "" {
 		errs = append(errs, "theme must not be empty")
-	} else if c.Theme != "indigo" {
-		errs = append(errs, fmt.Sprintf("theme %q is not valid; currently only 'indigo' is supported", c.Theme))
+	} else if c.Theme != "indigo" && c.Theme != "mint" {
+		errs = append(errs, fmt.Sprintf("theme %q is not valid; supported themes are 'indigo' and 'mint'", c.Theme))
 	}
 
 	if len(errs) > 0 {

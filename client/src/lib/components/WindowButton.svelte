@@ -46,22 +46,22 @@
     max-width: 180px;
     height: 38px;
     padding: 0 13px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--chrome-btn-bg);
+    border: 1px solid var(--chrome-btn-border);
     border-radius: 10px;
     color: var(--taskbar-text);
     font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
     transition: all 150ms ease;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    box-shadow: inset 0 1px 0 var(--chrome-btn-inset);
   }
   .window-button:hover {
-    background: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.18);
+    background: var(--chrome-btn-bg-hover);
+    border-color: var(--chrome-btn-border-hover);
     box-shadow:
-      0 2px 10px rgba(0, 0, 0, 0.2),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      var(--chrome-btn-shadow),
+      inset 0 1px 0 var(--chrome-btn-inset-hover);
   }
   .window-button:active {
     transform: scale(0.98);
@@ -72,21 +72,21 @@
   }
   .window-button.active {
     background: var(--taskbar-active);
-    border-color: rgba(129, 140, 248, 0.55);
-    color: #fff;
+    border-color: var(--chrome-active-border);
+    color: var(--chrome-active-text);
     box-shadow:
-      0 2px 12px rgba(129, 140, 248, 0.25),
-      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      var(--chrome-active-shadow),
+      inset 0 1px 0 var(--chrome-btn-inset-hover);
   }
   .window-button.minimized {
     opacity: 0.55;
-    border-color: rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--chrome-min-border);
+    background: var(--chrome-min-bg);
   }
   .window-button.minimized:hover {
     opacity: 0.8;
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.15);
+    background: var(--chrome-min-bg-hover);
+    border-color: var(--chrome-min-border-hover);
   }
   .icon {
     display: inline-flex;

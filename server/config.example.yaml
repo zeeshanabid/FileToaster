@@ -76,7 +76,9 @@ search_parallel_workers: 1
 # Session time-to-live in hours. Default 720 (30 days). Must be at least 1.
 session_ttl_hours: 720
 
-# UI theme name. Currently only "indigo" is supported.
+# UI theme name. Supported themes: "indigo" (default), "mint".
+# - "indigo": dark indigo desktop theme (default)
+# - "mint": soft light theme with white background and mint accents
 theme: "indigo"
 
 # How many hours a staged upload is tolerated before the background sweep removes

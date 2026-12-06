@@ -6,35 +6,70 @@ export interface Theme {
   mainColor: string;
 }
 
+/**
+ * Fallback theme used when the server reports an unknown or missing theme name.
+ */
+export const DEFAULT_THEME = 'indigo';
+
+/**
+ * Theme list in display order. Indigo is listed last so it sits at the bottom
+ * of the themes popover.
+ *
+ * The theme colours themselves live in app.css under `:root[data-theme='...']`
+ * selectors. This store only tracks which theme is active and toggles the
+ * `data-theme` attribute on <html>; the server bakes that attribute into the
+ * served index.html from the config file so the first paint already uses the
+ * configured theme (no flash of the default while /api/config resolves).
+ */
 export const themes: Theme[] = [
+  { name: 'mint', displayName: 'Mint', mainColor: '#0d7f5a' },
   { name: 'indigo', displayName: 'Indigo', mainColor: '#6366f1' },
 ];
 
-export const selectedTheme = writable<string>('indigo');
+/**
+ * The theme applied on first render: read back the `data-theme` attribute the
+ * server injected into <html> from the config file. Falls back to the default
+ * when the attribute is missing or unknown (e.g. an older server build, or
+ * during prerender where there is no DOM).
+ */
+function initialThemeName(): string {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr && themes.some((t) => t.name === attr)) {
+      return attr;
+    }
+  }
+  return DEFAULT_THEME;
+}
+
+export const selectedTheme = writable<string>(initialThemeName());
 
 export const currentTheme = derived(selectedTheme, ($selectedTheme) => {
-  return themes.find((t) => t.name === $selectedTheme) ?? themes[0];
+  return resolveTheme($selectedTheme);
 });
+
+export function getTheme(name: string): Theme {
+  return themes.find((t) => t.name === name) ?? themes[0];
+}
+
+export function resolveTheme(name: string): Theme {
+  return themes.find((t) => t.name === name) ?? getTheme(DEFAULT_THEME);
+}
 
 export function setTheme(name: string) {
   const theme = themes.find((t) => t.name === name);
   if (theme) {
-    selectedTheme.set(name);
+    selectedTheme.set(theme.name);
     applyTheme(theme);
   }
 }
 
 function applyTheme(theme: Theme) {
-  const root = document.documentElement;
-  if (theme.name === 'indigo') {
-    root.style.setProperty('--accent', '#818cf8');
-    root.style.setProperty('--accent-strong', '#6366f1');
-    root.style.setProperty('--accent-2', '#a78bfa');
-  }
+  document.documentElement.setAttribute('data-theme', theme.name);
 }
 
 export function initializeTheme(name: string) {
-  const theme = themes.find((t) => t.name === name) ?? themes[0];
-  selectedTheme.set(theme.name);
-  applyTheme(theme);
+  const resolved = resolveTheme(name);
+  selectedTheme.set(resolved.name);
+  applyTheme(resolved);
 }

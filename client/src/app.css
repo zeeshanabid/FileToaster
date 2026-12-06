@@ -15,6 +15,8 @@
   --desktop-1: #0b1120;
   --desktop-2: #161a3a;
   --desktop-3: #241b4d;
+  --desktop-glow-1: rgba(129, 140, 248, 0.26);
+  --desktop-glow-2: rgba(167, 139, 250, 0.22);
 
   /* Taskbar (frosted dark glass) */
   --taskbar-bg: rgba(15, 23, 42, 0.55);
@@ -23,18 +25,81 @@
   --taskbar-muted: #94a3b8;
   --taskbar-hover: rgba(255, 255, 255, 0.1);
   --taskbar-active: rgba(129, 140, 248, 0.22);
+  --taskbar-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2);
+  --taskbar-inset: rgba(255, 255, 255, 0.06);
 
   /* Accent */
   --accent: #818cf8;
   --accent-strong: #6366f1;
   --accent-2: #a78bfa;
+  --accent-rgb: 129, 140, 248;
+  --accent-transparent: rgba(129, 140, 248, 0.14);
+  --accent-strong-transparent: rgba(99, 102, 241, 0.16);
 
   /* Status */
   --ok: #34d399;
   --ok-strong: #10b981;
+  --ok-transparent: rgba(52, 211, 153, 0.14);
   --warn: #fbbf24;
+  --warn-transparent: rgba(251, 191, 36, 0.14);
   --alert: #fb7185;
   --alert-strong: #f43f5e;
+  --alert-transparent: rgba(251, 113, 133, 0.14);
+
+  /* Desktop chrome: folder tiles and the text drawn straight on the desktop.
+     These flip with the theme so labels stay legible on light backgrounds. */
+  --chrome-text: #e2e8f0;
+  --chrome-text-muted: rgba(255, 255, 255, 0.6);
+  --chrome-text-faint: rgba(255, 255, 255, 0.4);
+  --chrome-text-strong: rgba(255, 255, 255, 0.95);
+  --chrome-label-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  --chrome-tile-bg: rgba(255, 255, 255, 0.05);
+  --chrome-tile-border: rgba(255, 255, 255, 0.09);
+  --chrome-tile-bg-hover: rgba(255, 255, 255, 0.11);
+  --chrome-tile-border-hover: rgba(255, 255, 255, 0.2);
+
+  /* Taskbar buttons (system controls, window buttons, task counter) */
+  --chrome-btn-bg: rgba(255, 255, 255, 0.06);
+  --chrome-btn-border: rgba(255, 255, 255, 0.1);
+  --chrome-btn-bg-hover: rgba(255, 255, 255, 0.14);
+  --chrome-btn-border-hover: rgba(255, 255, 255, 0.18);
+  --chrome-btn-inset: rgba(255, 255, 255, 0.06);
+  --chrome-btn-inset-hover: rgba(255, 255, 255, 0.08);
+  --chrome-btn-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+  --chrome-active-border: rgba(129, 140, 248, 0.55);
+  --chrome-active-text: #ffffff;
+  --chrome-active-shadow: 0 2px 12px rgba(129, 140, 248, 0.25);
+  --chrome-min-bg: rgba(255, 255, 255, 0.04);
+  --chrome-min-border: rgba(255, 255, 255, 0.08);
+  --chrome-min-bg-hover: rgba(255, 255, 255, 0.1);
+  --chrome-min-border-hover: rgba(255, 255, 255, 0.15);
+
+  /* Launcher chip behind the brand logo */
+  --launcher-bg: #ffffff;
+  --launcher-border: rgba(113, 56, 245, 0.15);
+  --launcher-shadow: 0 2px 10px rgba(113, 56, 245, 0.16);
+
+  /* Keyboard shortcuts panel */
+  --panel-backdrop: rgba(8, 11, 22, 0.55);
+  --panel-bg: rgba(15, 23, 42, 0.72);
+  --panel-border: rgba(255, 255, 255, 0.16);
+  --panel-text: #e2e8f0;
+  --panel-muted: #94a3b8;
+  --panel-key: #a5b4fc;
+  --panel-row: rgba(255, 255, 255, 0.05);
+  --panel-shadow: 0 32px 90px rgba(0, 0, 0, 0.55);
+
+  /* Login card */
+  --login-bg: rgba(15, 23, 42, 0.55);
+  --login-title: #ffffff;
+  --login-crest-bg: #ffffff;
+  --login-error-text: #ffe4e6;
+  --login-error-bg: rgba(244, 63, 94, 0.16);
+  --login-error-border: rgba(244, 63, 94, 0.45);
+  --login-focus-ring: rgba(129, 140, 248, 0.25);
+
+  /* Full-screen modal scrim */
+  --scrim: rgba(0, 0, 0, 0.5);
 
   /* Elevation */
   --shadow-window: 0 24px 70px rgba(0, 0, 0, 0.45);
@@ -42,6 +107,107 @@
   --shadow-glyph: 0 8px 22px rgba(99, 102, 241, 0.4);
 
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* Mint theme: a soft, light theme. The server bakes data-theme="mint" into the
+   <html> tag from the config file at serve time, so these overrides apply on
+   the very first paint (the :root block above carries the indigo defaults).
+   White and near-white surfaces carry mint-tinted accents, and every text
+   colour is chosen to clear WCAG AA (4.5:1) against the surface it is drawn
+   on, including the inset and striped backgrounds. */
+:root[data-theme='mint'] {
+  --surface: #ffffff;
+  --surface-soft: #f5fbf8;
+  --surface-inset: #eaf6f0;
+  --border: #d7ebe1;
+  --border-strong: #b3d4c4;
+
+  --text: #0f2e25;
+  --text-muted: #3c5f53;
+  --text-faint: #446559;
+
+  --desktop-1: #f7fdfa;
+  --desktop-2: #eef9f3;
+  --desktop-3: #e3f4ec;
+  --desktop-glow-1: rgba(52, 211, 153, 0.22);
+  --desktop-glow-2: rgba(110, 231, 183, 0.26);
+
+  --taskbar-bg: rgba(255, 255, 255, 0.78);
+  --taskbar-border: rgba(13, 127, 90, 0.18);
+  --taskbar-text: #0f2e25;
+  --taskbar-muted: #3c5f53;
+  --taskbar-hover: rgba(13, 127, 90, 0.1);
+  --taskbar-active: rgba(13, 127, 90, 0.16);
+  --taskbar-shadow: 0 4px 24px rgba(15, 46, 37, 0.12), 0 1px 3px rgba(15, 46, 37, 0.08);
+  --taskbar-inset: rgba(255, 255, 255, 0.7);
+
+  --accent: #0d7f5a;
+  --accent-strong: #0a5f44;
+  --accent-2: #2fa97c;
+  --accent-rgb: 13, 127, 90;
+  --accent-transparent: rgba(13, 127, 90, 0.12);
+  --accent-strong-transparent: rgba(10, 95, 68, 0.14);
+
+  --ok: #0f7a52;
+  --ok-strong: #0b6b4c;
+  --ok-transparent: rgba(15, 122, 82, 0.12);
+  --warn: #8a5a06;
+  --warn-transparent: rgba(138, 90, 6, 0.14);
+  --alert: #be123c;
+  --alert-strong: #9f1239;
+  --alert-transparent: rgba(190, 18, 60, 0.12);
+
+  --chrome-text: #0f2e25;
+  --chrome-text-muted: #3c5f53;
+  --chrome-text-faint: #4a6f61;
+  --chrome-text-strong: #0f2e25;
+  --chrome-label-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
+  --chrome-tile-bg: rgba(255, 255, 255, 0.66);
+  --chrome-tile-border: rgba(13, 127, 90, 0.16);
+  --chrome-tile-bg-hover: rgba(255, 255, 255, 0.92);
+  --chrome-tile-border-hover: rgba(13, 127, 90, 0.34);
+
+  --chrome-btn-bg: rgba(255, 255, 255, 0.7);
+  --chrome-btn-border: rgba(13, 127, 90, 0.18);
+  --chrome-btn-bg-hover: rgba(255, 255, 255, 0.95);
+  --chrome-btn-border-hover: rgba(13, 127, 90, 0.34);
+  --chrome-btn-inset: rgba(255, 255, 255, 0.6);
+  --chrome-btn-inset-hover: rgba(255, 255, 255, 0.8);
+  --chrome-btn-shadow: 0 2px 10px rgba(15, 46, 37, 0.12);
+  --chrome-active-border: rgba(13, 127, 90, 0.5);
+  --chrome-active-text: #0f2e25;
+  --chrome-active-shadow: 0 2px 12px rgba(13, 127, 90, 0.22);
+  --chrome-min-bg: rgba(255, 255, 255, 0.45);
+  --chrome-min-border: rgba(13, 127, 90, 0.12);
+  --chrome-min-bg-hover: rgba(255, 255, 255, 0.7);
+  --chrome-min-border-hover: rgba(13, 127, 90, 0.24);
+
+  --launcher-bg: #ffffff;
+  --launcher-border: rgba(13, 127, 90, 0.18);
+  --launcher-shadow: 0 2px 10px rgba(13, 127, 90, 0.16);
+
+  --panel-backdrop: rgba(15, 46, 37, 0.32);
+  --panel-bg: rgba(255, 255, 255, 0.96);
+  --panel-border: rgba(13, 127, 90, 0.2);
+  --panel-text: #0f2e25;
+  --panel-muted: #3c5f53;
+  --panel-key: #0a5f44;
+  --panel-row: rgba(13, 127, 90, 0.07);
+  --panel-shadow: 0 32px 90px rgba(15, 46, 37, 0.22);
+
+  --login-bg: rgba(255, 255, 255, 0.86);
+  --login-title: #0f2e25;
+  --login-crest-bg: #ffffff;
+  --login-error-text: #8f1d33;
+  --login-error-bg: rgba(225, 29, 72, 0.1);
+  --login-error-border: rgba(225, 29, 72, 0.35);
+  --login-focus-ring: rgba(13, 127, 90, 0.22);
+
+  --scrim: rgba(15, 46, 37, 0.35);
+
+  --shadow-window: 0 24px 70px rgba(15, 46, 37, 0.16);
+  --shadow-popover: 0 16px 44px rgba(15, 46, 37, 0.14);
+  --shadow-glyph: 0 8px 22px rgba(13, 127, 90, 0.28);
 }
 
 *,
@@ -61,8 +227,8 @@ body {
 body {
   color: var(--text);
   background:
-    radial-gradient(1150px 780px at 16% 12%, rgba(129, 140, 248, 0.26), transparent 60%),
-    radial-gradient(950px 720px at 86% 92%, rgba(167, 139, 250, 0.22), transparent 55%),
+    radial-gradient(1150px 780px at 16% 12%, var(--desktop-glow-1), transparent 60%),
+    radial-gradient(950px 720px at 86% 92%, var(--desktop-glow-2), transparent 55%),
     linear-gradient(150deg, var(--desktop-1), var(--desktop-2) 52%, var(--desktop-3));
   user-select: none;
 }
