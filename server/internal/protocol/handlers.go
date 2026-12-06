@@ -758,8 +758,8 @@ func (s *Server) ServeUpdateTheme(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Theme != "indigo" && req.Theme != "mint" {
-		writeError(w, http.StatusBadRequest, "invalid theme: supported themes are 'indigo' and 'mint'")
+	if req.Theme != "indigo" && req.Theme != "mint" && req.Theme != "maroon" {
+		writeError(w, http.StatusBadRequest, "invalid theme: supported themes are 'indigo', 'mint' and 'maroon'")
 		return
 	}
 	if s.configFilePath == "" {

@@ -2800,7 +2800,7 @@ function headerLabel(key: SortKey): string {
     color: var(--text-muted);
   }
   .tool.search.active {
-    color: var(--accent-strong);
+    color: var(--accent-text);
     background: var(--surface-inset);
   }
   .searchbar {
@@ -3023,7 +3023,7 @@ function headerLabel(key: SortKey): string {
     outline-offset: -2px;
   }
   .trow.active > .tnode {
-    color: var(--accent-strong);
+    color: var(--accent-text);
     font-weight: 700;
     background: var(--surface-inset);
     border-radius: 6px;
@@ -3053,7 +3053,7 @@ function headerLabel(key: SortKey): string {
   }
    .ticon {
      flex: none;
-     color: var(--accent-strong);
+     color: var(--accent-text);
    }
    .tname {
     min-width: 60px;
@@ -3112,12 +3112,12 @@ function headerLabel(key: SortKey): string {
     white-space: nowrap;
   }
   thead th.active {
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .sort-arrow {
     margin-left: 4px;
     font-size: 10px;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .row {
     cursor: default;
@@ -3153,7 +3153,7 @@ function headerLabel(key: SortKey): string {
     white-space: nowrap;
   }
   .row.dir:not(.selected) .rname {
-    color: var(--accent-strong);
+    color: var(--accent-text);
     font-weight: 600;
   }
   .type {
@@ -3192,7 +3192,7 @@ function headerLabel(key: SortKey): string {
   .spath {
     display: grid;
     place-items: center;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .spath svg {
     width: 14px;
@@ -3222,7 +3222,7 @@ function headerLabel(key: SortKey): string {
   }
   .copy-path:hover {
     background: var(--surface);
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .copy-path:focus-visible {
     outline: 2px solid var(--accent-strong);
@@ -3268,7 +3268,7 @@ function headerLabel(key: SortKey): string {
   }
   .status-msg {
     margin-left: 8px;
-    color: var(--accent-strong);
+    color: var(--accent-text);
     font-size: 12px;
     white-space: nowrap;
   }

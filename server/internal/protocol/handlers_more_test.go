@@ -1861,8 +1861,8 @@ theme: "indigo"
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "invalid theme: supported themes are 'indigo' and 'mint'") {
-		t.Errorf("error message = %s, want contains 'invalid theme: supported themes are 'indigo' and 'mint''", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "invalid theme: supported themes are 'indigo', 'mint' and 'maroon'") {
+		t.Errorf("error message = %s, want contains 'invalid theme: supported themes are 'indigo', 'mint' and 'maroon''", rec.Body.String())
 	}
 }
 

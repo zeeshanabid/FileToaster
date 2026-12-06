@@ -419,7 +419,7 @@ function statusLabel(status: Task['status']): string {
     text-transform: none;
     letter-spacing: 0;
     font-weight: 600;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .empty {
     font-size: 13px;
@@ -464,7 +464,7 @@ function statusLabel(status: Task['status']): string {
     flex: none;
   }
   .status-running {
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .status-queued {
     color: var(--text-muted);
@@ -693,7 +693,7 @@ function statusLabel(status: Task['status']): string {
     width: 20px;
     height: 20px;
     flex-shrink: 0;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .notification-text {
     flex: 1;

@@ -501,7 +501,7 @@
     color: var(--text);
   }
   .theme-check {
-    color: var(--accent-strong);
+    color: var(--accent-text);
     flex-shrink: 0;
   }
 
