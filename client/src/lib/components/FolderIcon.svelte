@@ -19,16 +19,16 @@
     gap: 10px;
     width: 100px;
     padding: 18px 8px 12px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: var(--chrome-tile-bg);
+    border: 1px solid var(--chrome-tile-border);
     border-radius: 16px;
-    color: var(--taskbar-text);
+    color: var(--chrome-text);
     cursor: pointer;
   }
   .tile:hover,
   .tile:focus-visible {
-    background: rgba(255, 255, 255, 0.11);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: var(--chrome-tile-bg-hover);
+    border-color: var(--chrome-tile-border-hover);
   }
   .glyph {
     display: grid;
@@ -47,6 +47,6 @@
     font-size: 13px;
     font-weight: 500;
     text-align: center;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+    text-shadow: var(--chrome-label-shadow);
   }
 </style>

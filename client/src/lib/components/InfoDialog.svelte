@@ -196,7 +196,7 @@
   .stat-val {
     font-size: 18px;
     font-weight: 700;
-    color: var(--accent-strong);
+    color: var(--accent-text);
   }
   .stat-label {
     font-size: 11px;

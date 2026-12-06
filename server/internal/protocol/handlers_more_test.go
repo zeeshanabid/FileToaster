@@ -1696,3 +1696,271 @@ func TestServeTruncateOutsideRootsFails(t *testing.T) {
 		t.Errorf("error message = %s, want contains 'outside the allowed folders'", rec.Body.String())
 	}
 }
+
+// --- ServeUpdateTheme tests ---
+
+func TestServeUpdateTheme(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a config file
+	configPath := filepath.Join(parent, "config.yaml")
+	configContent := `addr: ":8080"
+allowed_paths:
+  - name: Files
+    path: ` + parent + `
+session_secret: test-secret-12345678901234567890123456789012
+admin_user: admin
+admin_password_hash: ""
+theme: "indigo"
+`
+	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+		WithConfigFilePath(configPath),
+	)
+
+	// Test valid theme update
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/config/theme", strings.NewReader(`{"theme":"indigo"}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeUpdateTheme(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp["theme"] != "indigo" {
+		t.Errorf("theme = %q, want indigo", resp["theme"])
+	}
+
+	// Verify config file was updated
+	updatedContent, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if !strings.Contains(string(updatedContent), "theme: \"indigo\"") {
+		t.Errorf("config file not updated: %s", string(updatedContent))
+	}
+}
+
+// TestCurrentThemeTracksConfigUpdates verifies the in-memory theme used to bake
+// data-theme into the served index.html starts at the configured value and
+// follows ServeUpdateTheme, so a reload picks up the new theme without a restart.
+func TestCurrentThemeTracksConfigUpdates(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	configPath := filepath.Join(parent, "config.yaml")
+	configContent := `addr: ":8080"
+allowed_paths:
+  - name: Files
+    path: ` + parent + `
+session_secret: test-secret-12345678901234567890123456789012
+admin_user: admin
+admin_password_hash: ""
+theme: "indigo"
+`
+	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	srv := NewServer(svc, logger,
+		WithTheme("indigo"),
+		WithUploadStaging(tmpDir, sessions, resolve),
+		WithConfigFilePath(configPath),
+	)
+
+	if got := srv.CurrentTheme(); got != "indigo" {
+		t.Fatalf("CurrentTheme() = %q, want indigo", got)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/config/theme", strings.NewReader(`{"theme":"mint"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeUpdateTheme(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	if got := srv.CurrentTheme(); got != "mint" {
+		t.Errorf("CurrentTheme() after update = %q, want mint", got)
+	}
+
+	// ServeConfig must advertise the same updated theme.
+	cfgRec := httptest.NewRecorder()
+	srv.ServeConfig(cfgRec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var cfg struct {
+		Theme string `json:"theme"`
+	}
+	if err := json.Unmarshal(cfgRec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if cfg.Theme != "mint" {
+		t.Errorf("ServeConfig theme = %q, want mint", cfg.Theme)
+	}
+}
+
+func TestServeUpdateThemeInvalidTheme(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	configPath := filepath.Join(parent, "config.yaml")
+	configContent := `addr: ":8080"
+allowed_paths:
+  - name: Files
+    path: ` + parent + `
+session_secret: test-secret-12345678901234567890123456789012
+admin_user: admin
+admin_password_hash: ""
+theme: "indigo"
+`
+	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+		WithConfigFilePath(configPath),
+	)
+
+	// Test invalid theme
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/config/theme", strings.NewReader(`{"theme":"dark"}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeUpdateTheme(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "invalid theme: supported themes are 'indigo', 'mint', 'maroon' and 'orange'") {
+		t.Errorf("error message = %s, want contains 'invalid theme: supported themes are 'indigo', 'mint', 'maroon' and 'orange''", rec.Body.String())
+	}
+}
+
+func TestServeUpdateThemeMissingConfigPath(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	// No WithConfigFilePath
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+	)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/config/theme", strings.NewReader(`{"theme":"indigo"}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeUpdateTheme(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d, body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "config file path not configured") {
+		t.Errorf("error message = %s, want contains 'config file path not configured'", rec.Body.String())
+	}
+}
+
+func TestServeConfigIncludesTheme(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+		WithTheme("indigo"),
+	)
+
+	rec := httptest.NewRecorder()
+	srv.ServeConfig(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var cfg struct {
+		UploadChunkSize        int64    `json:"uploadChunkSize"`
+		MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
+		PreviewTextExtensions  []string `json:"previewTextExtensions"`
+		PreviewImageExtensions []string `json:"previewImageExtensions"`
+		Theme                  string   `json:"theme"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if cfg.Theme != "indigo" {
+		t.Errorf("Theme = %q, want indigo", cfg.Theme)
+	}
+}
+
+func TestServeConfigDefaultTheme(t *testing.T) {
+	parent := t.TempDir()
+	tmpDir := filepath.Join(parent, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := newTestService()
+	resolve := func() *fs.Roots { return fs.NewRoots(parent) }
+	sessions := upload.NewRegistry()
+
+	// No theme provided
+	srv := NewServer(svc, logger,
+		WithUploadStaging(tmpDir, sessions, resolve),
+	)
+
+	rec := httptest.NewRecorder()
+	srv.ServeConfig(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var cfg struct {
+		Theme string `json:"theme"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if cfg.Theme != "indigo" {
+		t.Errorf("Theme = %q, want indigo (default)", cfg.Theme)
+	}
+}

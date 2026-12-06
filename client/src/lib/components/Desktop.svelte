@@ -49,7 +49,7 @@
     bottom: 84px;
     left: 48px;
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--chrome-text-muted);
   }
   
   .version-badge {
@@ -58,13 +58,13 @@
     right: 28px;
     font-size: 11px;
     font-weight: 500;
-    color: rgba(255, 255, 255, 0.4);
+    color: var(--chrome-text-faint);
     letter-spacing: 0.02em;
     user-select: none;
     transition: color 0.2s ease;
     z-index: 100;
   }
   .version-badge:hover {
-    color: rgba(255, 255, 255, 0.95);
+    color: var(--chrome-text-strong);
   }
 </style>

@@ -192,6 +192,7 @@ The binary will be at `server/bin/server` (or `server/bin/filetoaster` in Docker
 | `search_parallel_workers` | int | No | Parallel workers for a single search operation (default 1, min 1) |
 | `cookie_secure` | bool | No | Set Secure flag on session cookie; `true` for HTTPS production (default false) |
 | `session_ttl_hours` | int | No | Session time-to-live in hours (default 720 = 30 days, min 1) |
+| `theme` | string | No | UI theme name: `indigo` (default), `mint`, `maroon` or `orange` |
 | `session_secret` | string | **Yes** | HMAC secret for session cookies |
 | `admin_user` | string | No | Admin username (default `admin`) |
 | `admin_password_hash` | string | No | Argon2id hash (overridden by env) |
@@ -248,6 +249,13 @@ cookie_secure: false
 # Session time-to-live in hours. Default 720 (30 days). Must be at least 1.
 session_ttl_hours: 720
 
+# UI theme name. Supported themes:
+#   "indigo" — dark indigo desktop theme (default)
+#   "mint"   — soft light theme with white background and mint accents
+#   "maroon" — dark theme with maroon background and maroon/gold accents
+#   "orange" — soft light theme with white background and orange accents
+theme: "indigo"
+
 session_secret: "change-me-in-production"
 admin_user: admin
 admin_password_hash: ""  # Set via FILETOASTER_ADMIN_PASSWORD env var
@@ -255,7 +263,7 @@ admin_password_hash: ""  # Set via FILETOASTER_ADMIN_PASSWORD env var
 
 ### Environment Variable Overrides
 
-All config parameters (except `admin_password_hash`, `admin_user`) can be overridden via environment variables:
+All config parameters (except `admin_password_hash`) can be overridden via environment variables:
 
 | Config Parameter | Environment Variable |
 |------------------|---------------------|
@@ -278,6 +286,7 @@ All config parameters (except `admin_password_hash`, `admin_user`) can be overri
 | `search_parallel_workers` | `FILETOASTER_SEARCH_PARALLEL_WORKERS` |
 | `cookie_secure` | `FILETOASTER_COOKIE_SECURE` |
 | `session_ttl_hours` | `FILETOASTER_SESSION_TTL_HOURS` |
+| `theme` | `FILETOASTER_THEME` |
 | `session_secret` | `FILETOASTER_SESSION_SECRET` |
 | `admin_user` | `FILETOASTER_ADMIN_USER` |
 | `allowed_paths` (comma-separated paths) | `FILETOASTER_ALLOWED_PATHS` |

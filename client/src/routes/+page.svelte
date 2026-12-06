@@ -10,13 +10,14 @@
   import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
   import ChangePassword from '$lib/components/ChangePassword.svelte';
   import ShortcutsOverlay from '$lib/components/ShortcutsOverlay.svelte';
-import { windows } from '$lib/store/windows';
-import { auth, login, checkSession } from '$lib/store/auth';
-import { uploadManager } from '$lib/fs/upload';
-import { fetchUploadConfig, getPreviewConfig } from '$lib/fs/api';
-import { setPreviewConfig } from '$lib/store/preview';
-import { cancelAllRunningSearches } from '$lib/store/search';
-import { showTaskToast } from '$lib/store/notifications';
+  import { windows } from '$lib/store/windows';
+  import { auth, login, checkSession } from '$lib/store/auth';
+  import { uploadManager } from '$lib/fs/upload';
+  import { fetchUploadConfig, getPreviewConfig } from '$lib/fs/api';
+  import { setPreviewConfig } from '$lib/store/preview';
+  import { cancelAllRunningSearches } from '$lib/store/search';
+  import { showTaskToast } from '$lib/store/notifications';
+  import { initializeTheme } from '$lib/store/theme';
 
   type LoginDetail = { username: string; password: string };
   async function handleLogin(event: CustomEvent<LoginDetail>) {
@@ -41,6 +42,11 @@ import { showTaskToast } from '$lib/store/notifications';
     showChangePassword = false;
   }
 
+  // Themes dialog visibility (modal is rendered inside Taskbar via Portal)
+  function openThemes() {
+    // Themes modal is handled entirely within Taskbar component
+  }
+
   onMount(() => {
     if (browser) {
       void checkSession();
@@ -54,11 +60,13 @@ import { showTaskToast } from '$lib/store/notifications';
       // UploadManager so file slicing and the global concurrency limit match
       // the server (and stay within the limits that avoid upload failures).
       fetchUploadConfig()
-        .then(({ uploadChunkSize, maxConcurrentChunkUploads, previewTextExtensions, previewImageExtensions, previewVideoExtensions }) => {
+        .then(({ uploadChunkSize, maxConcurrentChunkUploads, previewTextExtensions, previewImageExtensions, previewVideoExtensions, theme }) => {
           uploadManager.configure({
             chunkSize: uploadChunkSize,
             maxConcurrent: maxConcurrentChunkUploads
           });
+          // Initialize theme from server config
+          initializeTheme(theme);
           // Set preview config for file type checking across components
           setPreviewConfig(getPreviewConfig({
             uploadChunkSize,
@@ -66,6 +74,7 @@ import { showTaskToast } from '$lib/store/notifications';
             previewTextExtensions,
             previewImageExtensions,
             previewVideoExtensions,
+            theme,
           }));
         })
         .catch(() => {
@@ -105,7 +114,7 @@ import { showTaskToast } from '$lib/store/notifications';
         <Window window={win} />
       {/if}
     {/each}
-    <Taskbar onChangePassword={openChangePassword} />
+    <Taskbar onChangePassword={openChangePassword} onThemes={openThemes} />
     <ChangePassword open={showChangePassword} on:close={closeChangePassword} />
     <ShortcutsOverlay />
   </div>
@@ -131,7 +140,7 @@ import { showTaskToast } from '$lib/store/notifications';
     padding: 20px;
   }
   .loading {
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--chrome-text-muted);
     font-size: 14px;
     letter-spacing: 0.02em;
   }

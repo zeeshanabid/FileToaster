@@ -379,7 +379,7 @@
     flex: none;
   }
   .mini-btn:hover {
-    color: var(--accent-strong);
+    color: var(--accent-text);
     border-color: var(--accent-strong);
   }
   .tags {
