@@ -51,7 +51,7 @@ func registerUploadOp(svc *service.Service, roots func() *fs.Roots, s3roots func
 			if err := json.Unmarshal(body, &req); err != nil {
 				return nil, nil, fmt.Errorf("invalid upload finalize request: %w", err)
 			}
-			if strings.TrimSpace(req.Staging) == "" || req.Dest.Empty() {
+			if strings.TrimSpace(req.Staging) == "" || !req.Dest.Valid() {
 				return nil, nil, fmt.Errorf("upload finalize requires 'staging' and 'dest'")
 			}
 			spec := &uploadSpec{}

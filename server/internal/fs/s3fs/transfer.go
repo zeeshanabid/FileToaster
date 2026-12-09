@@ -112,11 +112,40 @@ func (root *Root) Upload(ctx context.Context, key string, r io.Reader, size int6
 		return root.uploadMultipart(ctx, key, r, onBytes)
 	}
 	if size >= 0 {
+		body := io.Reader(r)
+		contentLength := size
+		if onBytes != nil {
+			// The SDK signs the request by computing the payload SHA-256 over
+			// the whole body and then rewinds it before sending, so the body it
+			// is handed must be seekable. A progress-counting wrapper is not,
+			// so buffer the body (PutObject is only used below the multipart
+			// threshold) and count progress while reading into the buffer —
+			// the same approach the unknown-size path below uses. This keeps
+			// progress accurate (counted once, during the buffered read) and
+			// the body seekable for the SDK's rewind.
+			buf := make([]byte, 0, size)
+			tmp := make([]byte, 32*1024)
+			for {
+				n, rerr := r.Read(tmp)
+				if n > 0 {
+					buf = append(buf, tmp[:n]...)
+					onBytes(int64(n))
+				}
+				if rerr != nil {
+					if errors.Is(rerr, io.EOF) {
+						break
+					}
+					return rerr
+				}
+			}
+			body = bytes.NewReader(buf)
+			contentLength = int64(len(buf))
+		}
 		_, err := root.Client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket:        aws.String(root.Bucket),
 			Key:           aws.String(key),
-			Body:          countReader(r, onBytes),
-			ContentLength: aws.Int64(size),
+			Body:          body,
+			ContentLength: aws.Int64(contentLength),
 		})
 		return err
 	}
@@ -142,29 +171,6 @@ func (root *Root) Upload(ctx context.Context, key string, r io.Reader, size int6
 		ContentLength: aws.Int64(int64(n)),
 	})
 	return err
-}
-
-// countReader wraps r so every chunk read is reported through fn (when
-// non-nil), letting Upload surface transfer progress for the single-request
-// PutObject path where the SDK streams the body itself.
-func countReader(r io.Reader, fn func(int64)) io.Reader {
-	if fn == nil {
-		return r
-	}
-	return &countingReader{r: r, fn: fn}
-}
-
-type countingReader struct {
-	r  io.Reader
-	fn func(int64)
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	if n > 0 {
-		c.fn(int64(n))
-	}
-	return n, err
 }
 
 // uploadMultipart performs a chunked multipart upload from r.

@@ -250,6 +250,17 @@ func TestResolveRootItself(t *testing.T) {
 	}
 }
 
+func TestResolveRootItselfEmptyPrefix(t *testing.T) {
+	roots := testRoots(t, "bucket", "", newFakeS3())
+	_, key, err := roots.Resolve("/s3/bucket")
+	if err != nil {
+		t.Fatalf("Resolve = %v", err)
+	}
+	if key != "" {
+		t.Errorf("key = %q, want empty", key)
+	}
+}
+
 func TestResolveEmptyPrefix(t *testing.T) {
 	roots := testRoots(t, "bucket", "", newFakeS3())
 	_, key, err := roots.Resolve("/s3/bucket/a/b.txt")

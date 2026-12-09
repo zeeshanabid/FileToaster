@@ -217,7 +217,7 @@ func (s *Server) ServeCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req copyRequest
-	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || req.Dest.Empty() {
+	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || !req.Dest.Valid() {
 		writeError(w, http.StatusBadRequest, "the request requires 'paths' and a 'dest'")
 		return
 	}
@@ -308,7 +308,7 @@ func (s *Server) ServeMove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req moveRequest
-	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || req.Dest.Empty() {
+	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || !req.Dest.Valid() {
 		writeError(w, http.StatusBadRequest, "the request requires 'paths' and a 'dest'")
 		return
 	}
@@ -524,7 +524,7 @@ func (s *Server) ServeSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req searchRequest
-	if err := json.Unmarshal(body, &req); err != nil || (strings.TrimSpace(req.RootPath) == "" && req.Root.Empty()) {
+	if err := json.Unmarshal(body, &req); err != nil || (strings.TrimSpace(req.RootPath) == "" && !req.Root.Valid()) {
 		writeError(w, http.StatusBadRequest, "the request requires a 'rootPath'")
 		return
 	}
@@ -581,7 +581,7 @@ func (s *Server) ServeCreateUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req uploadCreateRequest
-	if err := json.Unmarshal(body, &req); err != nil || req.Dest.Empty() || len(req.Files) == 0 {
+	if err := json.Unmarshal(body, &req); err != nil || !req.Dest.Valid() || len(req.Files) == 0 {
 		writeError(w, http.StatusBadRequest, "the request requires 'dest' and one or more 'files'")
 		return
 	}

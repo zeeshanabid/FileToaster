@@ -129,7 +129,7 @@ func serveFsList(w http.ResponseWriter, r *http.Request, cfg fsConfig) {
 		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
 		return
 	}
-	if req.Path.Empty() {
+	if !req.Path.Valid() {
 		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
 		return
 	}
@@ -232,7 +232,7 @@ func serveFsMkdir(w http.ResponseWriter, r *http.Request, cfg fsConfig) {
 		writeError(w, http.StatusBadRequest, "the 'parent' and 'name' request fields are required")
 		return
 	}
-	if req.Parent.Empty() || strings.TrimSpace(req.Name) == "" {
+	if !req.Parent.Valid() || strings.TrimSpace(req.Name) == "" {
 		writeError(w, http.StatusBadRequest, "the 'parent' and 'name' request fields are required")
 		return
 	}
@@ -433,7 +433,7 @@ func serveFsValidatePath(w http.ResponseWriter, r *http.Request, cfg fsConfig) {
 		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
 		return
 	}
-	if req.Path.Empty() {
+	if !req.Path.Valid() {
 		writeError(w, http.StatusBadRequest, "the 'path' request field is required")
 		return
 	}

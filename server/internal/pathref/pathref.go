@@ -64,10 +64,21 @@ func (p *PathRef) UnmarshalJSON(data []byte) error {
 
 // IsS3 reports whether the reference denotes an object inside an S3 root.
 func (p PathRef) IsS3() bool { return p.Type == TypeS3 }
-
 // Empty reports whether the reference carries no path.
-func (p PathRef) Empty() bool { return strings.TrimSpace(p.Path) == "" }
+func (p PathRef) Empty() bool {
+	return strings.TrimSpace(p.Path) == ""
+}
 
+// Valid reports whether the reference is fit to be used in a request: a local
+// reference needs a non-empty Path, while an S3 reference needs a Root (its
+// Path may be empty, denoting the root itself). Request guards use Valid
+// rather than Empty so an S3 root can be listed, pasted into, or uploaded to.
+func (p PathRef) Valid() bool {
+	if p.IsS3() {
+		return strings.TrimSpace(p.Root) != ""
+	}
+	return strings.TrimSpace(p.Path) != ""
+}
 // Virtual builds the server-internal S3 identifier for the reference:
 // /s3/{root}/{key}. The identifier exists only inside the server; client
 // payloads always carry typed references, never this form.

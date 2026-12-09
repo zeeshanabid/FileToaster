@@ -156,7 +156,9 @@ func (r *Roots) Resolve(vpath string) (*Root, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if !root.Contained(full) {
+	// The root itself is always contained, even when its prefix is empty
+	// (where Contained("") is false by design: an empty key names no object).
+	if key != "" && !root.Contained(full) {
 		return nil, "", fmt.Errorf("%w: %q escapes root %q", ErrOutsideRoots, vpath, name)
 	}
 	return root, full, nil

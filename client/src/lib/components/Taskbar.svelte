@@ -8,6 +8,7 @@
   import Portal from './Portal.svelte';
   import { openWindow } from '$lib/store/windows';
   import { isWithin } from '$lib/fs/paths';
+  import { toPathRef } from '$lib/fs/refs';
   import { fetchRoots } from '$lib/roots';
   import { themes, selectedTheme, setTheme } from '$lib/store/theme';
 
@@ -75,13 +76,14 @@
       return;
     }
 
-    // Server-side validation
+    // Server-side validation. The path is sent as a typed reference so S3
+    // virtual paths (/s3/...) validate against the configured S3 roots.
     try {
       const res = await fetch('/api/fs/validate-path', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({ path: toPathRef(path) }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

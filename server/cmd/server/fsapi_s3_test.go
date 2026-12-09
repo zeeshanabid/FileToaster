@@ -212,6 +212,33 @@ func TestServeFsListS3Typed(t *testing.T) {
 	}
 }
 
+func TestServeFsListS3RootItself(t *testing.T) {
+	cfg, _ := s3TestConfig(t)
+	rec := httptest.NewRecorder()
+	// An S3 reference with an empty path denotes the root itself and must list.
+	serveFsList(rec, httptest.NewRequest(http.MethodPost, "/api/fs",
+		bytes.NewReader([]byte(`{"path":{"type":"s3","root":"mybucket","path":""}}`))), cfg)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Entries []struct {
+			Name string `json:"name"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	// The fake holds dir/, dir/sub/, other.txt; the root listing shows dir + other.txt.
+	names := map[string]bool{}
+	for _, e := range body.Entries {
+		names[e.Name] = true
+	}
+	if !names["dir"] || !names["other.txt"] {
+		t.Errorf("root listing = %v", names)
+	}
+}
+
 func TestServeFsListUnknownS3Root(t *testing.T) {
 	cfg, _ := s3TestConfig(t)
 	rec := httptest.NewRecorder()

@@ -35,6 +35,7 @@ let {
   canSelectAll = false,
   canGoUp = false,
   searchActive = false,
+  isS3 = false,
   onClose,
   onAction
 }: {
@@ -48,6 +49,10 @@ let {
   canSelectAll?: boolean;
   canGoUp?: boolean;
   searchActive?: boolean;
+  // Whether the menu belongs to an S3-rooted window. Operations that depend on
+  // local-filesystem semantics (truncate, download, image/video/text preview,
+  // archive inspection) are disabled; compress/extract still work on S3.
+  isS3?: boolean;
   onClose: () => void;
   onAction: (action: string) => void;
 } = $props();
@@ -127,25 +132,44 @@ const canCutCopy = $derived(selection.length > 0);
 const canDelete = $derived(selection.length > 0);
 const canRename = $derived(selection.length === 1);
 const canCompress = $derived(selection.length > 0);
-const canDownload = $derived(single !== null && single.type === 'file');
-const canDecompress = $derived(canDownload && single !== null && isArchiveFile(single.name));
+// isFileSingle is true when exactly one file row is selected.
+const isFileSingle = $derived(single !== null && single.type === 'file');
+// Download streams a local file to the browser; S3 objects are not downloadable
+// through this endpoint, so it is disabled for S3 windows. Extract (decompress)
+// is supported on S3 and intentionally stays enabled.
+const canDownload = $derived(isFileSingle && !isS3);
+const canDecompress = $derived(
+  single !== null && single.type === 'file' && isArchiveFile(single.name)
+);
 const canInfo = $derived(selection.length > 0);
 const canNewFolder = $derived(kind === 'empty' || kind === 'folder');
 const canUpload = $derived(kind === 'empty' || kind === 'folder');
 const canPasteHere = $derived(canPaste && (kind === 'empty' || kind === 'folder'));
 const canOpen = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
 const canOpenInNewWindow = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
-const canOpenImage = $derived(!!(single !== null && single.type === 'file' && previewConfig && isImageFile(single.name, previewConfig)));
-const canOpenVideo = $derived(!!(single !== null && single.type === 'file' && previewConfig && isVideoFile(single.name, previewConfig)));
+// Image/video/text preview and archive inspection read local files; they are
+// disabled for S3 windows (the server rejects them there).
+const canOpenImage = $derived(
+  single !== null && single.type === 'file' && !isS3 && !!previewConfig && isImageFile(single.name, previewConfig)
+);
+const canOpenVideo = $derived(
+  single !== null && single.type === 'file' && !isS3 && !!previewConfig && isVideoFile(single.name, previewConfig)
+);
 const canGoUpHere = $derived(kind === 'empty' && canGoUp);
-const canTruncate = $derived(selection.length > 0 && selection.every((s) => s.type === 'file'));
+const canTruncate = $derived(
+  !isS3 && selection.length > 0 && selection.every((s) => s.type === 'file')
+);
 // "Open containing directory" is only meaningful for a search result, where
 // the shown item lives in a folder other than the one the window has open.
 const canOpenContainingDir = $derived(kind !== 'empty' && searchActive && selection.length > 0);
 // Open text preview is enabled for a single selected text file
-const canPreviewText = $derived(!!(single !== null && single.type === 'file' && previewConfig && isTextFile(single.name, previewConfig)));
+const canPreviewText = $derived(
+  single !== null && single.type === 'file' && !isS3 && !!previewConfig && isTextFile(single.name, previewConfig)
+);
 // Open archive is enabled for a single selected archive file (zip/tar/tar.gz)
-const canOpenArchive = $derived(canDownload && single !== null && isArchiveFile(single.name));
+const canOpenArchive = $derived(
+  single !== null && single.type === 'file' && !isS3 && isArchiveFile(single.name)
+);
 
 // Reload only for empty context menu
 const canReload = $derived(kind === 'empty');

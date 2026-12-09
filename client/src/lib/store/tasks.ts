@@ -468,7 +468,7 @@ export function taskLabel(task: Task): string {
     }
     case 'delete': {
       const meta = (task.meta ?? null) as DeleteMeta | null;
-      const n = meta?.paths?.length ?? 1;
+      const n = meta?.paths?.length ?? meta?.items?.length ?? 1;
       if (n === 1) return 'Delete';
       return `Delete ${n} items`;
     }
@@ -764,9 +764,11 @@ function getAffectedPaths(task: Task): string[] {
     }
     case 'delete': {
       const m = meta as DeleteMeta | null;
-      if (m?.paths) {
-        for (const p of m.paths) addDir(dirname(p));
-      }
+      // Local deletes carry `paths`; S3-aware deletes carry `items` (each with a
+      // storage kind). Normalize to a path list so the affected-directory reload
+      // works for both shapes.
+      const delPaths = m?.paths ?? m?.items?.map((it) => it.path) ?? [];
+      for (const p of delPaths) addDir(dirname(p));
       break;
     }
     case 'compress': {

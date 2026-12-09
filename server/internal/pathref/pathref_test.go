@@ -63,6 +63,29 @@ func TestSplitVirtual(t *testing.T) {
 	}
 }
 
+func TestValid(t *testing.T) {
+	cases := []struct {
+		name string
+		ref  PathRef
+		want bool
+	}{
+		{"local with path", PathRef{Type: TypeLocal, Path: "/data/docs"}, true},
+		{"local empty path", PathRef{Type: TypeLocal, Path: ""}, false},
+		{"local whitespace path", PathRef{Type: TypeLocal, Path: "  "}, false},
+		{"s3 with key", PathRef{Type: TypeS3, Root: "b", Path: "dir/a.txt"}, true},
+		{"s3 root itself", PathRef{Type: TypeS3, Root: "b", Path: ""}, true},
+		{"s3 missing root", PathRef{Type: TypeS3, Path: "dir/a.txt"}, false},
+		{"s3 empty root", PathRef{Type: TypeS3, Root: "  ", Path: "a.txt"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.ref.Valid(); got != tc.want {
+				t.Errorf("Valid() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRoundTrip(t *testing.T) {
 	p := PathRef{Type: TypeS3, Root: "b", Path: "a/b.txt"}
 	data, err := json.Marshal(p)

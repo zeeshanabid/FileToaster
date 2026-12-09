@@ -41,7 +41,7 @@ func registerMoveOp(svc *service.Service, roots func() *fs.Roots, s3roots func()
 			if err := json.Unmarshal(body, &req); err != nil {
 				return nil, nil, fmt.Errorf("invalid move request: %w", err)
 			}
-			if len(req.Paths) == 0 || req.Dest.Empty() {
+			if len(req.Paths) == 0 || !req.Dest.Valid() {
 				return nil, nil, fmt.Errorf("invalid move request: paths and dest are required")
 			}
 			internals, err := rr.internals(req.Paths)

@@ -1,6 +1,15 @@
 // Server helpers for the file-manager window: fetching the allowed-path roots
 // and listing a single directory. Paths are sent in the request body (POST), so
 // long or special-character paths are never URL-encoded into a query string.
+//
+// S3 support: paths travel as typed references (see `refs.ts`). A client path
+// `/s3/{root}/{key}` is sent as { type: 's3', root, path: key }; local paths as
+// { type: 'local', path }. The server returns S3 entries in typed form (a key
+// relative to the root's prefix plus rootType/root), which are rebuilt here into
+// the client's virtual `/s3/{root}/{key}` form so navigation and operations work
+// uniformly across root types.
+import { toPathRef, toPathRefs, virtualPath } from '$lib/fs/refs';
+
 export interface Entry {
   path: string;
   name: string;
@@ -9,6 +18,12 @@ export interface Entry {
   // ISO-8601 timestamps from the server.
   created: string;
   modified: string;
+  // Set by the server for entries served from an S3 root: "s3" plus the root
+  // name. `path` then holds the key relative to the root's prefix and is
+  // rebuilt into the virtual `/s3/{root}/{key}` form client-side. Absent for
+  // local roots.
+  rootType?: string;
+  root?: string;
 }
 
 export interface Listing {
@@ -34,6 +49,11 @@ export interface FileInfo {
   permsOctal: string;
   created: string;
   modified: string;
+  // Set by the server for info computed on an S3 root: "s3" plus the root name.
+  // `path` then holds the key relative to the root's prefix and is rebuilt into
+  // the virtual `/s3/{root}/{key}` form client-side. Absent for local roots.
+  rootType?: string;
+  root?: string;
 }
 
 export interface FileInfos {
@@ -78,9 +98,12 @@ export interface CopyMeta {
 
 // DeleteMeta is the delete operation's plan (the resolved source paths), carried
 // in a task's Meta field so the label can count the selected items. It stays
-// opaque to the client's task rendering; the engine only reads the paths.
+// opaque to the client's task rendering; the engine only reads the paths. Local
+// deletes carry `paths`; S3-aware deletes carry `items` (each with its storage
+// kind), so both shapes are accepted.
 export interface DeleteMeta {
-  paths: string[];
+  paths?: string[];
+  items?: Array<{ path: string; kind?: string; isDir?: boolean }>;
 }
 
 // MoveMeta is the move operation's plan, carried in a task's Meta field so the
@@ -206,16 +229,33 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
-// fetchListing lists the directory at path (confined to the allowed roots
-// server-side). The path is sent in the JSON request body.
+// fetchListing lists the directory at path (confined to the allowed roots and
+// S3 roots server-side). The path is sent as a typed reference in the JSON body.
+// S3 entries arrive in typed form (key relative to the root's prefix + root
+// name) and are rebuilt into the client's virtual `/s3/{root}/{key}` form so the
+// tree and listing navigate uniformly.
 export async function fetchListing(path: string): Promise<Listing> {
-  return postJSON<Listing>('/api/fs', { path });
+  const listing = await postJSON<Listing>('/api/fs', { path: toPathRef(path) });
+  if (Array.isArray(listing.entries)) {
+    listing.entries = listing.entries.map(retypeEntry);
+  }
+  return listing;
+}
+
+// retypeEntry rebuilds an S3 entry's client path from the server's typed form.
+// Local entries (no rootType) pass through untouched.
+function retypeEntry(e: Entry): Entry {
+  if (e.rootType === 's3' && e.root) {
+    return { ...e, path: virtualPath(e.root, e.path) };
+  }
+  return e;
 }
 
 // mkdirDirectory creates a directory named `name` directly inside `parent`
-// (confined to the allowed roots server-side). Returns the created absolute path.
+// (confined to the allowed roots server-side). The parent is sent as a typed
+// reference. Returns the created path.
 export async function mkdirDirectory(parent: string, name: string): Promise<string> {
-  const res = await postJSON<{ path: string }>('/api/fs/mkdir', { parent, name });
+  const res = await postJSON<{ path: string }>('/api/fs/mkdir', { parent: toPathRef(parent), name });
   return res.path;
 }
 
@@ -224,17 +264,28 @@ export async function mkdirDirectory(parent: string, name: string): Promise<stri
 // keeping its own extension); subsequent paths get a " (N)" suffix, so a batch
 // of three files becomes name, name (1), name (2). It rejects (never 409) the
 // moment a target name already exists, leaving the selection untouched — the UI
-// surfaces the message as an inline error, like a failed new-folder.
+// surfaces the message as an inline error, like a failed new-folder. Paths are
+// sent as typed references; a rename must stay within one storage type.
 export async function renameFile(paths: string[], name: string): Promise<void> {
-  await postJSON<{ ok: boolean }>('/api/fs/rename', { paths, name });
+  await postJSON<{ ok: boolean }>('/api/fs/rename', { paths: toPathRefs(paths), name });
 }
 
 // fetchInfo computes information (recursive size, file/dir counts, permissions,
 // times) for the given paths. Each path must lie within the allowed roots;
-// unresolvable paths are skipped by the server.
+// unresolvable paths are skipped by the server. Paths are sent as typed
+// references and S3 results are rebuilt into the client's virtual path form.
 export async function fetchInfo(paths: string[]): Promise<FileInfo[]> {
-  const res = await postJSON<FileInfos>('/api/fs/info', { paths });
-  return res.items;
+  const res = await postJSON<FileInfos>('/api/fs/info', { paths: toPathRefs(paths) });
+  return res.items.map(retypeInfo);
+}
+
+// retypeInfo rebuilds an S3 info result's client path from the server's typed
+// form. Local results pass through untouched.
+function retypeInfo(info: FileInfo): FileInfo {
+  if (info.rootType === 's3' && info.root) {
+    return { ...info, path: virtualPath(info.root, info.path) };
+  }
+  return info;
 }
 
 // listTasks returns every tracked task, oldest first (matches GET /api/tasks).
@@ -263,13 +314,15 @@ export async function clearServerTasks(): Promise<string[]> {
 // submitCopy enqueues a copy task. It resolves to the server's response
 // ({ taskID } on success). Destination collisions are resolved server-side by
 // renaming, so the request never needs an overwrite decision and a 409 is never
-// produced. It rejects on any other error.
+// produced. It rejects on any other error. Paths and dest are client paths and
+// are sent as typed references, so cross-type copies (local↔s3, s3↔s3) route
+// correctly server-side.
 export async function submitCopy(req: CopyTaskRequest): Promise<CopyResponse> {
   const res = await fetch('/api/copy', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req)
+    body: JSON.stringify({ ...req, paths: toPathRefs(req.paths), dest: toPathRef(req.dest) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
@@ -284,14 +337,14 @@ export async function submitCopy(req: CopyTaskRequest): Promise<CopyResponse> {
 
 // submitDelete enqueues a delete task for the given paths. Delete is destructive
 // and has no destination, so the request carries only paths; the client confirms
-// before submitting. It resolves to the server's response ({ taskID } on success)
-// and rejects on any other error.
+// before submitting. Paths are sent as typed references. It resolves to the
+// server's response ({ taskID } on success) and rejects on any other error.
 export async function submitDelete(paths: string[]): Promise<DeleteResponse> {
   const res = await fetch('/api/delete', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paths })
+    body: JSON.stringify({ paths: toPathRefs(paths) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
@@ -306,14 +359,16 @@ export async function submitDelete(paths: string[]): Promise<DeleteResponse> {
 
 // submitMove enqueues a move task for `paths` into `dest`. A move overwrites any
 // same-named item at the destination (no conflict handling, no 409), so the
-// request carries a placeholder `conflict` that the server ignores. It resolves
-// to the server's response ({ taskID } on success) and rejects on any other error.
+// request carries a placeholder `conflict` that the server ignores. Paths and
+// dest are sent as typed references, so cross-type moves route correctly. It
+// resolves to the server's response ({ taskID } on success) and rejects on any
+// other error.
 export async function submitMove(req: MoveTaskRequest): Promise<MoveResponse> {
   const res = await fetch('/api/move', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req)
+    body: JSON.stringify({ ...req, paths: toPathRefs(req.paths), dest: toPathRef(req.dest) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
@@ -336,7 +391,7 @@ export async function submitCompress(req: CompressTaskRequest): Promise<Compress
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req)
+    body: JSON.stringify({ ...req, paths: toPathRefs(req.paths) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
@@ -360,7 +415,7 @@ export async function submitDecompress(req: DecompressTaskRequest): Promise<Deco
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req)
+    body: JSON.stringify({ ...req, paths: toPathRefs(req.paths) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
@@ -483,12 +538,14 @@ export interface SearchMeta {
 
 // submitSearch enqueues a search task and resolves to its task id. Matches are
 // delivered separately over SSE, so this call only confirms the task started.
+// The search root is sent as a typed reference (the server overrides the legacy
+// rootPath string with it), so S3 roots search correctly.
 export async function submitSearch(req: SearchRequest): Promise<SearchResponse> {
   const res = await fetch('/api/search', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req)
+    body: JSON.stringify({ ...req, root: toPathRef(req.rootPath) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
@@ -665,16 +722,17 @@ export function chunkCountForFile(size: number, chunkSize: number): number {
   return Math.max(1, n);
 }
 
-// createUpload starts a resumable upload session into `dest`. It resolves to the
-// server's response ({ taskID } on success) and rejects on any other error. The
-// taskID is the session id, reused as the finalize task id once ingestion
-// completes.
+// createUpload starts a resumable upload session into `dest`. The destination is
+// sent as a typed reference, so uploads into an S3 root finalize correctly. It
+// resolves to the server's response ({ taskID } on success) and rejects on any
+// other error. The taskID is the session id, reused as the finalize task id once
+// ingestion completes.
 export async function createUpload(req: CreateUploadRequest): Promise<UploadResponse> {
   const res = await fetch('/api/uploads', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req)
+    body: JSON.stringify({ ...req, dest: toPathRef(req.dest) })
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => ({}))) as { error?: unknown };

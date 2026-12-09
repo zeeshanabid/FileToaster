@@ -2,11 +2,16 @@
   import type { Root } from '$lib/roots';
 
   let { root, onopen }: { root: Root; onopen: (root: Root) => void } = $props();
+
+  const isS3 = $derived(root.type === 's3');
 </script>
 
 <button class="tile" type="button" onclick={() => onopen(root)}>
   <span class="glyph" aria-hidden="true">
     <img class="glyph-logo" src="/filetoaster-directory.svg" alt="" />
+    {#if isS3}
+      <span class="s3-badge" title="S3-compatible root">S3</span>
+    {/if}
   </span>
   <span class="label">{root.name}</span>
 </button>
@@ -31,6 +36,7 @@
     border-color: var(--chrome-tile-border-hover);
   }
   .glyph {
+    position: relative;
     display: grid;
     place-items: center;
     width: 54px;
@@ -42,6 +48,21 @@
   .glyph-logo {
     width: 43.2px;
     height: 43.2px;
+  }
+  .s3-badge {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    padding: 1px 5px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+    box-shadow: var(--shadow-window);
   }
   .label {
     font-size: 13px;
