@@ -174,6 +174,16 @@ The binary will be at `server/bin/server` (or `server/bin/filetoaster` in Docker
 | `allowed_paths[].name` | string | **Yes** | Display name for the root |
 | `allowed_paths[].path` | string | No* | Absolute path to the root |
 | `allowed_paths[].env` | string | No* | Env var containing absolute path |
+| `s3_compatible_roots` | array | No | List of S3-compatible storage roots to serve |
+| `s3_compatible_roots[].name` | string | **Yes** | Display name for the root (unique across all roots) |
+| `s3_compatible_roots[].bucket` | string | **Yes** | S3 bucket name |
+| `s3_compatible_roots[].endpoint` | string | No | Custom S3-compatible endpoint URL (empty = AWS S3) |
+| `s3_compatible_roots[].region` | string | No | Bucket region (e.g. `us-east-1`) |
+| `s3_compatible_roots[].access_key` | string | No* | Literal access key ID (mutually exclusive with `access_key_var`) |
+| `s3_compatible_roots[].access_key_var` | string | No* | Env var name holding the access key ID |
+| `s3_compatible_roots[].secret_key` | string | No* | Literal secret access key (mutually exclusive with `secret_key_var`) |
+| `s3_compatible_roots[].secret_key_var` | string | No* | Env var name holding the secret access key |
+| `s3_compatible_roots[].prefix` | string | No | Object-key prefix restricting the root to a bucket subdirectory |
 | `max_parallel_tasks` | int | No | Concurrent task limit (default 4, min 1) |
 | `shutdown_timeout_seconds` | int | No | Graceful shutdown deadline in seconds (default 30, min 0) |
 | `debug` | bool | No | Enable debug logging (default false) |
@@ -199,6 +209,8 @@ The binary will be at `server/bin/server` (or `server/bin/filetoaster` in Docker
 
 *At least one of `path` or `env` must be set per entry. `path` takes precedence if both present.
 
+*For S3 roots, exactly one of `access_key`/`access_key_var` and one of `secret_key`/`secret_key_var` must be set per entry. If a `*_var` is used, the referenced environment variable must exist and be non-empty at startup.
+
 ### Config File Example
 
 ```yaml
@@ -214,6 +226,25 @@ allowed_paths:
     env: SHARED_DRIVE_PATH
   - name: Root
     path: /
+
+# S3-compatible storage roots served alongside the local roots. Each entry
+# needs a unique name and bucket; credentials come from exactly one source per
+# key (access_key or access_key_var, secret_key or secret_key_var). The
+# referenced env vars must exist and be non-empty at startup.
+s3_compatible_roots:
+  - name: "AWS S3 Bucket"
+    bucket: "my-app-data"
+    endpoint: "https://s3.amazonaws.com"
+    region: "us-east-1"
+    access_key_var: "AWS_ACCESS_KEY_ID"
+    secret_key_var: "AWS_SECRET_ACCESS_KEY"
+    prefix: "production/"
+  - name: "MinIO Local"
+    bucket: "filetoaster"
+    endpoint: "http://minio:9000"
+    region: "us-east-1"
+    access_key: "minioadmin"
+    secret_key: "minioadmin"
 
 max_parallel_tasks: 4
 shutdown_timeout_seconds: 30
@@ -290,6 +321,7 @@ All config parameters (except `admin_password_hash`) can be overridden via envir
 | `session_secret` | `FILETOASTER_SESSION_SECRET` |
 | `admin_user` | `FILETOASTER_ADMIN_USER` |
 | `allowed_paths` (comma-separated paths) | `FILETOASTER_ALLOWED_PATHS` |
+| `s3_compatible_roots` (YAML list) | `FILETOASTER_S3_ROOTS` |
 | Config file path | `FILETOASTER_CONFIG` |
 | *(no direct env override for hash)* | `FILETOASTER_ADMIN_PASSWORD` (sets password at runtime) |
 

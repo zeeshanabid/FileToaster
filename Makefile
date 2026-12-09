@@ -32,7 +32,10 @@ else
 endif
 
 # Build the client (SvelteKit) static assets into client/frontend-build.
+# Install npm dependencies first if node_modules is missing (e.g. a fresh
+# clone), so `vite` and other local binaries are available.
 frontend: version
+	@if [ ! -d client/node_modules ]; then cd client && npm ci; fi
 	cd client && npm run build
 
 # Build the client, stage its output for embedding, and compile the binary.

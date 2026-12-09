@@ -17,10 +17,50 @@ addr: ":8080"
 # are present, `path` takes precedence. The resolved directory must exist and be
 # a real directory (checked at server start).
 allowed_paths:
-    - name: Documents
-      path: /data/documents
-    - name: SharedDrive
-      env: SHARED_DRIVE_PATH
+  - name: Documents
+    path: /data/documents
+  - name: SharedDrive
+    env: SHARED_DRIVE_PATH
+
+# S3-compatible storage roots (AWS S3, MinIO, DigitalOcean Spaces, Wasabi,
+# Backblaze B2, etc.) served alongside the local allowed_paths roots. Each
+# entry is rendered on the frontend as one folder icon labeled by `name`, with
+# a marker distinguishing it from local roots.
+#
+# Credentials: exactly one source per key — either the literal `access_key` /
+# `secret_key`, or the name of an environment variable via `access_key_var` /
+# `secret_key_var` (the variable must exist and be non-empty at startup; it is
+# resolved and cleared in memory). Setting both or neither is an error.
+#
+# `name` must be unique across all roots (local and S3). `bucket` is required.
+# `endpoint` is optional and only needed for S3-compatible services (leave
+# empty for AWS S3). `region` is optional. `prefix` optionally restricts the
+# root to a subdirectory (object-key prefix) of the bucket; it must not contain
+# ".." segments.
+s3_compatible_roots:
+  - name: "AWS S3 Bucket"
+    bucket: "my-app-data"
+    endpoint: "https://s3.amazonaws.com"
+    region: "us-east-1"
+    access_key_var: "AWS_ACCESS_KEY_ID"
+    secret_key_var: "AWS_SECRET_ACCESS_KEY"
+    prefix: "production/"
+
+  - name: "MinIO Local"
+    bucket: "filetoaster"
+    endpoint: "http://minio:9000"
+    region: "us-east-1"
+    access_key: "minioadmin"
+    secret_key: "minioadmin"
+    prefix: ""
+
+  - name: "DigitalOcean Spaces"
+    bucket: "my-space"
+    endpoint: "https://nyc3.digitaloceanspaces.com"
+    region: "nyc3"
+    access_key_var: "DO_SPACES_KEY"
+    secret_key_var: "DO_SPACES_SECRET"
+    prefix: "backups/"
 
 # Maximum number of tasks allowed to run in parallel. Extra tasks wait in an
 # in-memory queue.
