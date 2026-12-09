@@ -55,7 +55,7 @@ func newDeleteEndpoint(t *testing.T, root string) deleteEndpoint {
 	fsCfg := newFSConfig(cfg)
 	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
 	svc := service.NewService(cfg.MaxParallelTasks, slog.New(slog.NewTextHandler(io.Discard, nil)), "test-instance")
-	registerDeleteOp(svc, roots)
+	registerDeleteOp(svc, roots, nil)
 	taskSrv := protocol.NewServer(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	guard := newTestGuard(t)
 	return deleteEndpoint{
@@ -195,7 +195,11 @@ func TestServeDeleteCancellable(t *testing.T) {
 			if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 {
 				return nil, nil, fmt.Errorf("invalid delete request: %v", err)
 			}
-			plan, err := ops.DeleteResolve(roots(), req.Paths)
+			paths := make([]string, 0, len(req.Paths))
+			for _, ref := range req.Paths {
+				paths = append(paths, ref.Path)
+			}
+			plan, err := ops.DeleteResolve(roots(), paths)
 			if err != nil {
 				return nil, nil, err
 			}

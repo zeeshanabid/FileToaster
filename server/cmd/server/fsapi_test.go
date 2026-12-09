@@ -37,7 +37,7 @@ func buildTestConfig(t *testing.T) fsConfig {
 
 // listingBody marshals a fsListRequest into a JSON request body.
 func listingBody(path string) *bytes.Reader {
-	b, _ := json.Marshal(fsListRequest{Path: path})
+	b, _ := json.Marshal(map[string]any{"path": path})
 	return bytes.NewReader(b)
 }
 
@@ -265,7 +265,7 @@ func TestFsEndpointsRequireAuth(t *testing.T) {
 
 // mkdirBody marshals a fsMkdirRequest into a JSON request body.
 func mkdirBody(parent, name string) *bytes.Reader {
-	b, _ := json.Marshal(fsMkdirRequest{Parent: parent, Name: name})
+	b, _ := json.Marshal(map[string]any{"parent": parent, "name": name})
 	return bytes.NewReader(b)
 }
 
@@ -381,7 +381,7 @@ func TestServeFsMkdirRequiresAuth(t *testing.T) {
 
 // validatePathBody marshals a fsValidatePathRequest into a JSON request body.
 func validatePathBody(path string) *bytes.Reader {
-	b, _ := json.Marshal(fsValidatePathRequest{Path: path})
+	b, _ := json.Marshal(map[string]any{"path": path})
 	return bytes.NewReader(b)
 }
 
@@ -502,7 +502,7 @@ func TestServeFsValidatePath(t *testing.T) {
 
 // archiveInfoBody marshals an fsArchiveInfoRequest into a JSON request body.
 func archiveInfoBody(path string) *bytes.Reader {
-	b, _ := json.Marshal(fsArchiveInfoRequest{Path: path})
+	b, _ := json.Marshal(map[string]any{"path": path})
 	return bytes.NewReader(b)
 }
 

@@ -24,6 +24,12 @@ type Entry struct {
 	Created time.Time `json:"created"`
 	// Modified is the entry's last-modification time.
 	Modified time.Time `json:"modified"`
+	// RootType and Root tag entries served from an S3 root ("s3" plus the
+	// root name) so clients can address them in typed payloads; Path then
+	// holds the key relative to the root's prefix. Both are empty for local
+	// roots and omitted from JSON.
+	RootType string `json:"rootType,omitempty"`
+	Root     string `json:"root,omitempty"`
 }
 
 // List returns the entries directly inside dir, confined to the allowed roots.

@@ -8,46 +8,79 @@ import (
 	"filetoaster/internal/config"
 	"filetoaster/internal/fs"
 	"filetoaster/internal/fs/ops"
+	"filetoaster/internal/fs/s3fs"
+	"filetoaster/internal/pathref"
 	"filetoaster/internal/service"
 	"filetoaster/internal/task"
 )
 
-// decompressTaskRequest is the subset of the decompress request the op needs to
-// validate: the single selected path, the extraction destination ("" to extract
-// here or the archive stem to extract into a sibling folder), and the current
-// window path so the client can reload the correct directory after extraction.
+// decompressTaskRequest is the subset of the decompress request the op needs
+// to validate. Paths are typed references: a bare string (local) or
+// {type, root, path} for an S3 root.
 type decompressTaskRequest struct {
-	Paths      []string `json:"paths"`
-	Into       string   `json:"into"`
-	WindowPath string   `json:"windowPath"`
+	Paths      []pathref.PathRef `json:"paths"`
+	Into       string            `json:"into"`
+	WindowPath string            `json:"windowPath"`
 }
 
-// registerDecompressOp wires the decompress operation into the task service. The
-// roots factory is captured so validation stays confined to the allowed folders,
-// and the runner closes over the resolved plan. Adding a new operation follows
-// the same shape: implement the work and Register it.
-func registerDecompressOp(svc *service.Service, roots func() *fs.Roots, cfg *config.Config) {
+// decompressSpec is the resolved decompress plan: exactly one of Local or S3 is set.
+type decompressSpec struct {
+	Local *ops.DecompressPlan
+	S3    *ops.S3DecompressPlan
+}
+
+func registerDecompressOp(svc *service.Service, roots func() *fs.Roots, s3roots func() *s3fs.Roots, cfg *config.Config) {
+	rr := refResolver{local: roots, s3: s3roots}
 	svc.Register(service.DecompressOperation, service.Op{
 		Prepare: func(body []byte) (any, []byte, error) {
 			var req decompressTaskRequest
 			if err := json.Unmarshal(body, &req); err != nil {
 				return nil, nil, fmt.Errorf("invalid decompress request: %w", err)
 			}
-			plan, err := ops.DecompressResolve(roots(), req.Paths, req.Into)
+			internals, err := rr.internals(req.Paths)
 			if err != nil {
 				return nil, nil, err
 			}
-			meta, _ := json.Marshal(ops.DecompressMeta{
+			spec := &decompressSpec{}
+			var meta []byte
+			if hasAnyS3(req.Paths) {
+				plan, err := ops.S3DecompressResolve(context.Background(), roots(), s3roots(), internals, req.Into)
+				if err != nil {
+					return nil, nil, err
+				}
+				spec.S3 = plan
+				meta, _ = json.Marshal(ops.DecompressMeta{
+					Format:     plan.Format,
+					Archive:    plan.Archive,
+					ExtractDir: plan.ExtractDir,
+					Into:       req.Into,
+					WindowPath: req.WindowPath,
+				})
+				return spec, meta, nil
+			}
+			plan, err := ops.DecompressResolve(roots(), internals, req.Into)
+			if err != nil {
+				return nil, nil, err
+			}
+			spec.Local = plan
+			meta, _ = json.Marshal(ops.DecompressMeta{
 				Format:     plan.Format,
 				Archive:    plan.Archive,
 				ExtractDir: plan.ExtractDir,
 				Into:       req.Into,
 				WindowPath: req.WindowPath,
 			})
-			return plan, meta, nil
+			return spec, meta, nil
 		},
 		Run: func(ctx context.Context, spec any, prog *task.Progression) error {
-			return ops.DecompressRun(ctx, spec.(*ops.DecompressPlan), prog, &ops.DecompressConfig{BufferSize: cfg.DecompressBufferSizeBytes()})
+			s := spec.(*decompressSpec)
+			if s.S3 != nil {
+				return ops.S3DecompressRun(ctx, s.S3, prog, &ops.S3CopyConfig{
+					BufferSize: cfg.DecompressBufferSizeBytes(),
+					TmpDir:     cfg.TMPDir,
+				}, roots(), s3roots())
+			}
+			return ops.DecompressRun(ctx, s.Local, prog, &ops.DecompressConfig{BufferSize: cfg.DecompressBufferSizeBytes()})
 		},
 	})
 }

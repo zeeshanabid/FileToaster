@@ -22,6 +22,8 @@ import (
 	"filetoaster/internal/config"
 	"filetoaster/internal/fs"
 	"filetoaster/internal/fs/ops"
+	"filetoaster/internal/fs/s3fs"
+	"filetoaster/internal/pathref"
 	"filetoaster/internal/service"
 	"filetoaster/internal/task"
 	"filetoaster/internal/upload"
@@ -72,6 +74,8 @@ type uploadDeps struct {
 	tmpDir   string
 	sessions *upload.Registry
 	roots    func() *fs.Roots
+	// s3roots exposes the configured S3-compatible roots so an upload can
+	// target an S3 destination; nil when no S3 roots are configured.
 	// chunkSize is the fixed per-file chunk size the server advertises; 0 means
 	// the built-in default. maxConcurrentChunks caps how many chunks a client
 	// uploads at once (a global limit), to bound simultaneous requests.
@@ -79,6 +83,7 @@ type uploadDeps struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
+	s3roots          func() *s3fs.Roots
 }
 
 // ServerOptions configures the optional upload handlers on a Server.
@@ -86,6 +91,7 @@ type ServerOptions struct {
 	tmpDir           string
 	sessions         *upload.Registry
 	roots            func() *fs.Roots
+	s3roots          func() *s3fs.Roots
 	chunkSize        int64
 	maxConcurrent    int
 	previewTextExts  []string
@@ -105,6 +111,14 @@ func WithUploadStaging(tmpDir string, sessions *upload.Registry, roots func() *f
 		o.tmpDir = tmpDir
 		o.sessions = sessions
 		o.roots = roots
+	}
+}
+
+// WithUploadS3Roots wires the S3-compatible root set so uploads can target an
+// S3 destination; the factory may return nil when no S3 roots are configured.
+func WithUploadS3Roots(roots func() *s3fs.Roots) ServerOption {
+	return func(o *ServerOptions) {
+		o.s3roots = roots
 	}
 }
 
@@ -153,8 +167,8 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 		theme = "indigo"
 	}
 	s := &Server{
-		svc:            svc,
-		logger:         logger,
+		svc:    svc,
+		logger: logger,
 		up: uploadDeps{
 			tmpDir:           o.tmpDir,
 			sessions:         o.sessions,
@@ -163,6 +177,7 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 			maxConcurrent:    o.maxConcurrent,
 			previewTextExts:  o.previewTextExts,
 			previewImageExts: o.previewImageExts,
+			s3roots:          o.s3roots,
 		},
 		configFilePath: o.configFilePath,
 		theme:          theme,
@@ -187,8 +202,8 @@ func (s *Server) setTheme(name string) {
 }
 
 type copyRequest struct {
-	Paths []string `json:"paths"`
-	Dest  string   `json:"dest"`
+	Paths []pathref.PathRef `json:"paths"`
+	Dest  pathref.PathRef   `json:"dest"`
 }
 
 // ServeCopy handles a copy request: it enqueues a copy task and returns its id.
@@ -202,7 +217,7 @@ func (s *Server) ServeCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req copyRequest
-	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || strings.TrimSpace(req.Dest) == "" {
+	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || req.Dest.Empty() {
 		writeError(w, http.StatusBadRequest, "the request requires 'paths' and a 'dest'")
 		return
 	}
@@ -232,7 +247,7 @@ func copyStatus(err error) (int, string) {
 }
 
 type deleteRequest struct {
-	Paths []string `json:"paths"`
+	Paths []pathref.PathRef `json:"paths"`
 }
 
 // ServeDelete handles a delete request: it enqueues a delete task and returns its
@@ -278,8 +293,8 @@ func deleteStatus(err error) (int, string) {
 }
 
 type moveRequest struct {
-	Paths []string `json:"paths"`
-	Dest  string   `json:"dest"`
+	Paths []pathref.PathRef `json:"paths"`
+	Dest  pathref.PathRef   `json:"dest"`
 }
 
 // ServeMove handles a move request: it enqueues a move task and returns its id.
@@ -293,7 +308,7 @@ func (s *Server) ServeMove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req moveRequest
-	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || strings.TrimSpace(req.Dest) == "" {
+	if err := json.Unmarshal(body, &req); err != nil || len(req.Paths) == 0 || req.Dest.Empty() {
 		writeError(w, http.StatusBadRequest, "the request requires 'paths' and a 'dest'")
 		return
 	}
@@ -328,8 +343,8 @@ func moveStatus(err error) (int, string) {
 }
 
 type compressRequest struct {
-	Paths  []string `json:"paths"`
-	Format string   `json:"format"`
+	Paths  []pathref.PathRef `json:"paths"`
+	Format string            `json:"format"`
 }
 
 // ServeCompress handles a compress request: it enqueues a compress task and
@@ -381,8 +396,8 @@ func compressStatus(err error) (int, string) {
 }
 
 type decompressRequest struct {
-	Paths []string `json:"paths"`
-	Into  string   `json:"into"`
+	Paths []pathref.PathRef `json:"paths"`
+	Into  string            `json:"into"`
 }
 
 // ServeDecompress handles a decompress request: it enqueues a decompress task
@@ -484,16 +499,17 @@ func truncateStatus(err error) (int, string) {
 }
 
 type searchRequest struct {
-	RootPath       string   `json:"rootPath"`
-	Query          string   `json:"query"`
-	MimeTypes      []string `json:"mimeTypes"`
-	Extensions     []string `json:"extensions"`
-	MinSize        int64    `json:"minSize"`
-	MaxSize        int64    `json:"maxSize"`
-	CreatedAfter   string   `json:"createdAfter"`
-	CreatedBefore  string   `json:"createdBefore"`
-	ModifiedAfter  string   `json:"modifiedAfter"`
-	ModifiedBefore string   `json:"modifiedBefore"`
+	RootPath       string          `json:"rootPath"`
+	Root           pathref.PathRef `json:"root"`
+	Query          string          `json:"query"`
+	MimeTypes      []string        `json:"mimeTypes"`
+	Extensions     []string        `json:"extensions"`
+	MinSize        int64           `json:"minSize"`
+	MaxSize        int64           `json:"maxSize"`
+	CreatedAfter   string          `json:"createdAfter"`
+	CreatedBefore  string          `json:"createdBefore"`
+	ModifiedAfter  string          `json:"modifiedAfter"`
+	ModifiedBefore string          `json:"modifiedBefore"`
 }
 
 // ServeSearch handles a search request: it enqueues a search task and returns its
@@ -508,7 +524,7 @@ func (s *Server) ServeSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req searchRequest
-	if err := json.Unmarshal(body, &req); err != nil || strings.TrimSpace(req.RootPath) == "" {
+	if err := json.Unmarshal(body, &req); err != nil || (strings.TrimSpace(req.RootPath) == "" && req.Root.Empty()) {
 		writeError(w, http.StatusBadRequest, "the request requires a 'rootPath'")
 		return
 	}
@@ -544,14 +560,15 @@ func searchStatus(err error) (int, string) {
 	}
 }
 
-// uploadCreateRequest is the body of POST /api/uploads: the destination folder,
-// the (optional) chunk size, the file manifest, and the list of relative dir
-// paths (including empty ones) to recreate on finalize.
+// uploadCreateRequest is the body of POST /api/uploads: the typed destination
+// folder (a bare string is a local path), the (optional) chunk size, the file
+// manifest, and the list of relative dir paths (including empty ones) to
+// recreate on finalize.
 type uploadCreateRequest struct {
-	Dest      string        `json:"dest"`
-	ChunkSize int64         `json:"chunkSize"`
-	Files     []upload.File `json:"files"`
-	Dirs      []string      `json:"dirs"`
+	Dest      pathref.PathRef `json:"dest"`
+	ChunkSize int64           `json:"chunkSize"`
+	Files     []upload.File   `json:"files"`
+	Dirs      []string        `json:"dirs"`
 }
 
 // ServeCreateUpload starts an upload session. It confines the destination,
@@ -564,7 +581,7 @@ func (s *Server) ServeCreateUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req uploadCreateRequest
-	if err := json.Unmarshal(body, &req); err != nil || strings.TrimSpace(req.Dest) == "" || len(req.Files) == 0 {
+	if err := json.Unmarshal(body, &req); err != nil || req.Dest.Empty() || len(req.Files) == 0 {
 		writeError(w, http.StatusBadRequest, "the request requires 'dest' and one or more 'files'")
 		return
 	}
@@ -581,12 +598,39 @@ func (s *Server) ServeCreateUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Confine the destination to the allowed roots before staging anything.
-	dest, err := s.up.roots().Resolve(req.Dest)
-	if err != nil {
-		status, message := uploadStatus(err)
-		writeError(w, status, message)
-		return
+	// Confine the destination to the allowed roots (or the configured S3
+	// roots) before staging anything. The session remembers which kind of
+	// destination it holds so the finalize op routes correctly.
+	var (
+		dest     string
+		destType = pathref.TypeLocal
+		destRoot string
+	)
+	if req.Dest.IsS3() {
+		if s.up.s3roots == nil {
+			writeError(w, http.StatusBadRequest, "no s3 roots are configured")
+			return
+		}
+		s3 := s.up.s3roots()
+		if s3 == nil || s3.Root(req.Dest.Root) == nil {
+			writeError(w, http.StatusBadRequest, "the requested s3 root does not exist")
+			return
+		}
+		v := req.Dest.Virtual()
+		if _, _, err := s3.Resolve(v); err != nil {
+			status, message := uploadStatus(err)
+			writeError(w, status, message)
+			return
+		}
+		dest, destType, destRoot = v, pathref.TypeS3, req.Dest.Root
+	} else {
+		d, err := s.up.roots().Resolve(req.Dest.Path)
+		if err != nil {
+			status, message := uploadStatus(err)
+			writeError(w, status, message)
+			return
+		}
+		dest = d
 	}
 
 	// Refuse to stage when the configured tmp_dir is unavailable. Startup config
@@ -605,6 +649,8 @@ func (s *Server) ServeCreateUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not start the upload")
 		return
 	}
+	sess.DestType = destType
+	sess.DestRoot = destRoot
 	s.up.sessions.Create(sess)
 
 	writeJSON(w, http.StatusAccepted, map[string]any{"taskID": sess.ID})
@@ -654,9 +700,17 @@ func (s *Server) ServeUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, uploadProgress(sess))
 		return
 	}
+	// The finalize op takes the same typed destination form as client
+	// payloads: a bare string for local targets, a typed reference for S3.
+	destField := any(sess.Dest)
+	if sess.DestType == pathref.TypeS3 {
+		if _, rel, ok := pathref.SplitVirtual(sess.Dest); ok {
+			destField = pathref.PathRef{Type: pathref.TypeS3, Root: sess.DestRoot, Path: rel}
+		}
+	}
 	body, _ := json.Marshal(map[string]any{
 		"staging": sess.Staging,
-		"dest":    sess.Dest,
+		"dest":    destField,
 		"files":   sess.FileCount(),
 		"phase":   "finalizing",
 	})

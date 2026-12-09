@@ -13,7 +13,7 @@ import (
 
 // renameBody marshals a fsRenameRequest into a JSON request body.
 func renameBody(paths []string, name string) *bytes.Reader {
-	b, _ := json.Marshal(fsRenameRequest{Paths: paths, Name: name})
+	b, _ := json.Marshal(map[string]any{"paths": paths, "name": name})
 	return bytes.NewReader(b)
 }
 

@@ -25,6 +25,12 @@ type FileInfo struct {
 	PermsOct  string    `json:"permsOctal"`
 	Created   time.Time `json:"created"`
 	Modified  time.Time `json:"modified"`
+	// RootType and Root tag information served from an S3 root ("s3" plus
+	// the root name) so clients can address the path in typed payloads; Path
+	// then holds the key relative to the root's prefix. Both are empty for
+	// local roots and omitted from JSON.
+	RootType string `json:"rootType,omitempty"`
+	Root     string `json:"root,omitempty"`
 }
 
 // Info returns the information for path, confined to the allowed roots.
