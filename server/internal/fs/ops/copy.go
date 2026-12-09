@@ -476,12 +476,26 @@ func copyFile(ctx context.Context, src, dst string, info os.FileInfo, prog *task
 	return nil
 }
 
-// uniqueTrim returns the trimmed, de-duplicated paths preserving order.
+// uniqueTrim returns the trimmed, de-duplicated paths preserving order. S3
+// virtual paths are kept as-is (not filepath.Clean'd) so traversal segments
+// reach the resolver and are rejected rather than silently rewritten.
 func uniqueTrim(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, p := range in {
-		c := filepath.Clean(p)
+		c := strings.TrimSpace(p)
+		if IsS3Path(c) {
+			if c == "" {
+				continue
+			}
+			if _, ok := seen[c]; ok {
+				continue
+			}
+			seen[c] = struct{}{}
+			out = append(out, c)
+			continue
+		}
+		c = filepath.Clean(c)
 		if c == "" {
 			continue
 		}

@@ -1,8 +1,10 @@
 package s3fs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -20,13 +22,23 @@ type fakeObject struct {
 	key      string
 	size     int64
 	modified time.Time
+	data     []byte
+}
+
+// fakeUpload tracks one in-flight multipart upload.
+type fakeUpload struct {
+	key   string
+	parts map[int32][]byte
 }
 
 // fakeS3 is an in-memory S3API implementation for unit tests. It supports the
-// five operations the package uses: ListObjectsV2 (with delimiter and
-// pagination), HeadObject, PutObject, CopyObject, and DeleteObject.
+// operations the package uses: ListObjectsV2 (with delimiter and pagination),
+// HeadObject, GetObject, PutObject, CopyObject, DeleteObject, DeleteObjects,
+// and the multipart upload trio.
 type fakeS3 struct {
 	objects map[string]fakeObject
+	uploads map[string]*fakeUpload
+	nextID  int
 	// failCopy, when set, makes the next CopyObject fail with this error.
 	failCopy error
 	// failDelete, when set, makes the next DeleteObject fail with this error.
@@ -36,11 +48,15 @@ type fakeS3 struct {
 }
 
 func newFakeS3() *fakeS3 {
-	return &fakeS3{objects: make(map[string]fakeObject)}
+	return &fakeS3{objects: make(map[string]fakeObject), uploads: make(map[string]*fakeUpload)}
 }
 
 func (f *fakeS3) put(key string, size int64) {
-	f.objects[key] = fakeObject{key: key, size: size, modified: time.Now()}
+	f.objects[key] = fakeObject{key: key, size: size, modified: time.Now(), data: make([]byte, size)}
+}
+
+func (f *fakeS3) putData(key string, data []byte) {
+	f.objects[key] = fakeObject{key: key, size: int64(len(data)), modified: time.Now(), data: data}
 }
 
 func (f *fakeS3) ListObjectsV2(_ context.Context, params *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
@@ -93,13 +109,82 @@ func (f *fakeS3) HeadObject(_ context.Context, params *s3.HeadObjectInput, _ ...
 }
 
 func (f *fakeS3) PutObject(_ context.Context, params *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	var data []byte
 	if params.Body != nil {
-		if _, err := io.ReadAll(params.Body); err != nil {
+		b, err := io.ReadAll(params.Body)
+		if err != nil {
 			return nil, err
 		}
+		data = b
 	}
-	f.put(aws.ToString(params.Key), aws.ToInt64(params.ContentLength))
+	f.objects[aws.ToString(params.Key)] = fakeObject{key: aws.ToString(params.Key), size: int64(len(data)), modified: time.Now(), data: data}
 	return &s3.PutObjectOutput{}, nil
+}
+
+func (f *fakeS3) GetObject(_ context.Context, params *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	obj, ok := f.objects[aws.ToString(params.Key)]
+	if !ok {
+		return nil, &s3types.NotFound{Message: aws.String("not found")}
+	}
+	return &s3.GetObjectOutput{
+		Body:          io.NopCloser(bytes.NewReader(obj.data)),
+		ContentLength: aws.Int64(obj.size),
+	}, nil
+}
+
+func (f *fakeS3) DeleteObjects(_ context.Context, params *s3.DeleteObjectsInput, _ ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
+	if params.Delete == nil {
+		return &s3.DeleteObjectsOutput{}, nil
+	}
+	for _, o := range params.Delete.Objects {
+		delete(f.objects, aws.ToString(o.Key))
+	}
+	return &s3.DeleteObjectsOutput{}, nil
+}
+
+func (f *fakeS3) CreateMultipartUpload(_ context.Context, params *s3.CreateMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {
+	f.nextID++
+	id := fmt.Sprintf("upload-%d", f.nextID)
+	f.uploads[id] = &fakeUpload{key: aws.ToString(params.Key), parts: make(map[int32][]byte)}
+	return &s3.CreateMultipartUploadOutput{UploadId: aws.String(id)}, nil
+}
+
+func (f *fakeS3) UploadPart(_ context.Context, params *s3.UploadPartInput, _ ...func(*s3.Options)) (*s3.UploadPartOutput, error) {
+	up, ok := f.uploads[aws.ToString(params.UploadId)]
+	if !ok {
+		return nil, errors.New("unknown upload")
+	}
+	var data []byte
+	if params.Body != nil {
+		b, err := io.ReadAll(params.Body)
+		if err != nil {
+			return nil, err
+		}
+		data = b
+	}
+	up.parts[aws.ToInt32(params.PartNumber)] = data
+	return &s3.UploadPartOutput{ETag: aws.String(fmt.Sprintf("etag-%d", aws.ToInt32(params.PartNumber)))}, nil
+}
+
+func (f *fakeS3) CompleteMultipartUpload(_ context.Context, params *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
+	up, ok := f.uploads[aws.ToString(params.UploadId)]
+	if !ok {
+		return nil, errors.New("unknown upload")
+	}
+	var data []byte
+	if params.MultipartUpload != nil {
+		for _, p := range params.MultipartUpload.Parts {
+			data = append(data, up.parts[aws.ToInt32(p.PartNumber)]...)
+		}
+	}
+	f.objects[up.key] = fakeObject{key: up.key, size: int64(len(data)), modified: time.Now(), data: data}
+	delete(f.uploads, aws.ToString(params.UploadId))
+	return &s3.CompleteMultipartUploadOutput{}, nil
+}
+
+func (f *fakeS3) AbortMultipartUpload(_ context.Context, params *s3.AbortMultipartUploadInput, _ ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error) {
+	delete(f.uploads, aws.ToString(params.UploadId))
+	return &s3.AbortMultipartUploadOutput{}, nil
 }
 
 func (f *fakeS3) CopyObject(_ context.Context, params *s3.CopyObjectInput, _ ...func(*s3.Options)) (*s3.CopyObjectOutput, error) {
@@ -117,7 +202,7 @@ func (f *fakeS3) CopyObject(_ context.Context, params *s3.CopyObjectInput, _ ...
 	if !ok {
 		return nil, &s3types.NotFound{Message: aws.String("source not found")}
 	}
-	f.put(aws.ToString(params.Key), obj.size)
+	f.objects[aws.ToString(params.Key)] = fakeObject{key: aws.ToString(params.Key), size: obj.size, modified: time.Now(), data: obj.data}
 	return &s3.CopyObjectOutput{}, nil
 }
 

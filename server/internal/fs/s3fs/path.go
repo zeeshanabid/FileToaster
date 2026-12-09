@@ -26,9 +26,15 @@ const VirtualPrefix = "/s3/"
 type S3API interface {
 	ListObjectsV2(ctx context.Context, params *s3.ListObjectsV2Input, optFns ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
 	HeadObject(ctx context.Context, params *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 	CopyObject(ctx context.Context, params *s3.CopyObjectInput, optFns ...func(*s3.Options)) (*s3.CopyObjectOutput, error)
 	DeleteObject(ctx context.Context, params *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
+	DeleteObjects(ctx context.Context, params *s3.DeleteObjectsInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error)
+	CreateMultipartUpload(ctx context.Context, params *s3.CreateMultipartUploadInput, optFns ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error)
+	UploadPart(ctx context.Context, params *s3.UploadPartInput, optFns ...func(*s3.Options)) (*s3.UploadPartOutput, error)
+	CompleteMultipartUpload(ctx context.Context, params *s3.CompleteMultipartUploadInput, optFns ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error)
+	AbortMultipartUpload(ctx context.Context, params *s3.AbortMultipartUploadInput, optFns ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error)
 }
 
 // Root is one configured S3 root: a bucket, an optional key prefix, and the
@@ -39,6 +45,10 @@ type Root struct {
 	Name string
 	// Bucket is the S3 bucket name.
 	Bucket string
+	// Endpoint is the custom S3-compatible endpoint URL, empty for AWS S3.
+	// Two roots with the same bucket and endpoint can use server-side
+	// CopyObject; anything else transfers through the client.
+	Endpoint string
 	// Prefix is the normalized object-key prefix (no leading/trailing slash,
 	// empty for the whole bucket).
 	Prefix string
@@ -57,6 +67,22 @@ type Roots struct {
 // client per root. Entries with duplicate names are rejected: virtual paths
 // key off the name, so a duplicate would make routing ambiguous.
 func NewRoots(entries []config.S3CompatibleRoot) (*Roots, error) {
+	clients := make(map[string]S3API, len(entries))
+	for _, e := range entries {
+		client, err := NewClient(e)
+		if err != nil {
+			return nil, err
+		}
+		clients[strings.TrimSpace(e.Name)] = client
+	}
+	return NewRootsWithClients(entries, clients)
+}
+
+// NewRootsWithClients builds the S3 root set from resolved config entries
+// using the provided per-root clients (keyed by root name) instead of
+// creating real AWS clients. It is the seam tests use to inject fakes; the
+// production path is NewRoots.
+func NewRootsWithClients(entries []config.S3CompatibleRoot, clients map[string]S3API) (*Roots, error) {
 	r := &Roots{byName: make(map[string]*Root, len(entries))}
 	for _, e := range entries {
 		name := strings.TrimSpace(e.Name)
@@ -66,15 +92,16 @@ func NewRoots(entries []config.S3CompatibleRoot) (*Roots, error) {
 		if _, dup := r.byName[name]; dup {
 			return nil, fmt.Errorf("duplicate s3 root name %q", name)
 		}
-		client, err := NewClient(e)
-		if err != nil {
-			return nil, err
+		client, ok := clients[name]
+		if !ok {
+			return nil, fmt.Errorf("s3 root %q: no client provided", name)
 		}
 		root := &Root{
-			Name:   name,
-			Bucket: strings.TrimSpace(e.Bucket),
-			Prefix: normalizePrefix(e.Prefix),
-			Client: client,
+			Name:     name,
+			Bucket:   strings.TrimSpace(e.Bucket),
+			Endpoint: strings.TrimSpace(e.Endpoint),
+			Prefix:   normalizePrefix(e.Prefix),
+			Client:   client,
 		}
 		r.roots = append(r.roots, root)
 		r.byName[name] = root
