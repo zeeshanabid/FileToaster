@@ -11,7 +11,7 @@
     type AppWindow
   } from '$lib/store/windows';
   import { previewFile, isTextFile } from '$lib/fs/api';
-  import { basename } from '$lib/fs/paths';
+  import { basename, isS3Path } from '$lib/fs/paths';
   import { previewConfigStore } from '$lib/store/preview';
 
   interface TextPreviewWindow extends AppWindow {
@@ -46,6 +46,10 @@
 
   // Preview config from server
   const previewConfig = $derived.by(() => get(previewConfigStore));
+
+  // Editing (and saving) is a local-root feature: the server rejects saves to
+  // S3 objects, so the edit affordances are hidden for S3 preview paths.
+  const canEdit = $derived(!isS3Path(win?.previewPath ?? winProp.previewPath ?? ''));
 
   onMount(() => {
     stop = selection.subscribe((w) => {
@@ -156,7 +160,7 @@
       saveContent();
       return;
     }
-    // Ctrl+E to toggle edit mode
+    // Ctrl+E to toggle edit mode (local files only; S3 objects are read-only)
     if (e.key === 'e' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       toggleEditMode();
@@ -193,7 +197,7 @@
   }
 
   function toggleEditMode() {
-    if (!win) return;
+    if (!win || !canEdit) return;
     editMode = !editMode;
     if (editMode) {
       // Focus textarea after switching to edit mode
@@ -296,6 +300,7 @@
     <div class="window-title">{title}</div>
     <div class="window-controls">
       {#if !editMode}
+        {#if canEdit}
         <button
           class="window-btn edit-btn"
           type="button"
@@ -308,6 +313,7 @@
             <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
           </svg>
         </button>
+        {/if}
       {:else}
         <button
           class="window-btn save-btn"

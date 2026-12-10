@@ -610,3 +610,108 @@ func TestPoolCancelQueuedNotYetInMap(t *testing.T) {
 	close(release)
 	waitFor(t, func() bool { return store.Get(t1.ID).Status == StatusFinished })
 }
+
+// TestRunningSnapshotPublishedAtStart verifies that a task publishes a "running"
+// snapshot as soon as a worker picks it up, even when the work reports no
+// progress. Before the fix, execute() published a snapshot captured before the
+// status flip, so SSE clients never saw the queued->running transition and a
+// slow op (e.g. an S3 delete that lists before reporting) looked stuck on
+// "queued" despite free capacity.
+func TestRunningSnapshotPublishedAtStart(t *testing.T) {
+	store := NewStore()
+	hub := NewHub()
+	pool := NewPool(store, hub, 1, testLogger(), "test-instance")
+	defer pool.Close(context.Background())
+
+	sub := hub.Subscribe(nil)
+	defer hub.Unsubscribe(sub)
+
+	release := make(chan struct{})
+	t1, _ := pool.Enqueue("t", nil, func(ctx context.Context, prog *Progression) error {
+		<-release // no progress reports while blocked
+		return nil
+	})
+
+	waitFor(t, func() bool { return store.Get(t1.ID).Status == StatusRunning })
+
+	// While the task is still running and silent, a "running" snapshot must have
+	// been delivered.
+	var sawRunning bool
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !sawRunning {
+		select {
+		case ev, ok := <-sub.Out():
+			if !ok {
+				break
+			}
+			if ev.ID == t1.ID && ev.Status == StatusRunning {
+				sawRunning = true
+			}
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	close(release)
+
+	if !sawRunning {
+		t.Fatal("no running snapshot published while the task was running; client would stay stuck on queued")
+	}
+}
+
+// TestEnqueuePublishesIndependentSnapshot verifies that the snapshot Enqueue
+// publishes is a copy, not the live store pointer. The store mutates a task in
+// place as it runs (SetStatus/SetBytes); a published pointer would let those
+// later mutations retroactively rewrite an already-sent delta, so a queued
+// snapshot could flip to "running" and then be followed by a stale "queued"
+// snapshot that reverted the client's view.
+func TestEnqueuePublishesIndependentSnapshot(t *testing.T) {
+	store := NewStore()
+	hub := NewHub()
+	pool := NewPool(store, hub, 1, testLogger(), "test-instance")
+	defer pool.Close(context.Background())
+
+	sub := hub.Subscribe(nil)
+	defer hub.Unsubscribe(sub)
+
+	release := make(chan struct{})
+	release2 := make(chan struct{})
+	// Occupy the only worker so the next task stays queued.
+	pool.Enqueue("t", nil, func(ctx context.Context, prog *Progression) error {
+		<-release
+		return nil
+	})
+	t2, _ := pool.Enqueue("t", nil, func(ctx context.Context, prog *Progression) error {
+		<-release2 // block so t2 stays observable in the running state
+		return nil
+	})
+
+	// Let the queued task start so the store mutates its status to running.
+	close(release)
+	waitFor(t, func() bool { return store.Get(t2.ID).Status == StatusRunning })
+
+	// The first snapshot published for t2 (at Enqueue time) must still read
+	// "queued": it is an independent copy, unaffected by the later status flip.
+	var first Status
+	var found bool
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !found {
+		select {
+		case ev, ok := <-sub.Out():
+			if !ok {
+				break
+			}
+			if ev.ID == t2.ID {
+				first = ev.Status
+				found = true
+			}
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	close(release2)
+
+	if !found {
+		t.Fatal("no snapshot published for the queued task")
+	}
+	if first != StatusQueued {
+		t.Fatalf("first published snapshot = %q, want %q (pointer was mutated retroactively)", first, StatusQueued)
+	}
+}

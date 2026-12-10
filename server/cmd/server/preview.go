@@ -1,12 +1,14 @@
-// Package main provides the HTTP handlers for image preview endpoints.
-// POST /api/preview issues a one-time token for an image file.
-// GET /preview/{token} streams the image file.
+// Package main provides the HTTP handlers for the file preview endpoints.
+// POST /api/preview issues a token for a previewable file (image, video, or
+// text) on a local or S3 root. GET /preview/{token} streams the file with
+// Range support so media players can seek.
 package main
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -15,7 +17,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
 	"filetoaster/internal/fs"
+	"filetoaster/internal/fs/s3fs"
+	"filetoaster/internal/pathref"
 	"filetoaster/internal/preview"
 )
 
@@ -29,26 +36,30 @@ const (
 	previewSweepInterval = 1 * time.Minute
 )
 
-// previewConfig is the runtime state the preview handlers need: a roots factory
-// and a token registry.
+// previewConfig is the runtime state the preview handlers need: a local roots
+// factory, the S3 root set (nil when none are configured), and a token
+// registry.
 type previewConfig struct {
 	roots    func() *fs.Roots
+	s3       func() *s3fs.Roots
 	registry *preview.Registry
 }
 
-func newPreviewConfig(roots func() *fs.Roots, registry *preview.Registry) previewConfig {
-	return previewConfig{roots: roots, registry: registry}
+func newPreviewConfig(roots func() *fs.Roots, s3 func() *s3fs.Roots, registry *preview.Registry) previewConfig {
+	return previewConfig{roots: roots, s3: s3, registry: registry}
 }
 
-// previewRequest is the JSON body of a preview POST: the selected source path.
+// previewRequest is the JSON body of a preview POST: the selected file as a
+// typed path reference (a bare string stays a local path for old clients).
 type previewRequest struct {
-	Path string `json:"path"`
+	Path pathref.PathRef `json:"path"`
 }
 
 // servePreview handles POST /api/preview. It confines the single selected file
-// to the allowed roots and returns a token. The client then loads
-// /preview/{token}, which streams the file; the source path never leaves the
-// POST body, so the preview endpoint can be confined server-side to its bound file.
+// to the allowed roots (local or S3) and returns a token. The client then
+// loads /preview/{token}, which streams the file; the source path never leaves
+// the POST body, so the preview endpoint can be confined server-side to its
+// bound file.
 func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxPreviewRequestSize)
 	var req previewRequest
@@ -56,13 +67,16 @@ func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	req.Path = strings.TrimSpace(req.Path)
-	if req.Path == "" {
+	if !req.Path.Valid() {
 		writeError(w, http.StatusBadRequest, "select a file to preview")
 		return
 	}
+	if req.Path.IsS3() {
+		servePreviewS3Request(w, r, cfg, req.Path)
+		return
+	}
 	roots := cfg.roots()
-	resolved, err := roots.Resolve(req.Path)
+	resolved, err := roots.Resolve(req.Path.Path)
 	if err != nil {
 		writeError(w, previewStatus(err), previewMessage(err))
 		return
@@ -77,17 +91,58 @@ func servePreview(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 		writeError(w, http.StatusBadRequest, "preview operates on a file, not a folder")
 		return
 	}
-	// Check if it's a previewable file (image or text)
+	// Check if it's a previewable file (image, video, or text)
 	if !isPreviewableFile(resolved) {
 		writeError(w, http.StatusBadRequest, "selected file cannot be previewed")
 		return
 	}
-	token := cfg.registry.Issue(resolved)
+	token := cfg.registry.Issue(resolved, preview.KindLocal)
+	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+}
+
+// servePreviewS3Request issues a preview token for an S3 object: it validates
+// the configured root, that the key names an existing file object (not a
+// directory marker or the root itself), and that its extension is previewable.
+// The token is bound to the server-internal virtual path (/s3/{root}/{key}).
+func servePreviewS3Request(w http.ResponseWriter, r *http.Request, cfg previewConfig, ref pathref.PathRef) {
+	s3Roots := cfg.s3()
+	if s3Roots == nil || s3Roots.Root(ref.Root) == nil {
+		writeError(w, http.StatusBadRequest, "the requested s3 root does not exist")
+		return
+	}
+	// The root itself and directory-marker keys (trailing slash) name
+	// folders, not files. Check the raw path: Virtual() strips trailing
+	// slashes, so the marker form would be lost after resolution.
+	rawPath := strings.TrimSpace(ref.Path)
+	if rawPath == "" || strings.HasSuffix(rawPath, "/") {
+		writeError(w, http.StatusBadRequest, "preview operates on a file, not a folder")
+		return
+	}
+	root, key, err := s3Roots.Resolve(ref.Virtual())
+	if err != nil {
+		writeError(w, previewStatus(err), previewMessage(err))
+		return
+	}
+	size, err := root.HeadSize(r.Context(), key)
+	if err != nil {
+		writeError(w, previewStatus(err), previewMessage(err))
+		return
+	}
+	if size < 0 {
+		writeError(w, http.StatusNotFound, "path does not exist")
+		return
+	}
+	if !isPreviewableFile(key) {
+		writeError(w, http.StatusBadRequest, "selected file cannot be previewed")
+		return
+	}
+	token := cfg.registry.Issue(ref.Virtual(), preview.KindS3)
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 
 // servePreviewToken handles GET /preview/{token}. It looks up the token and
-// streams the bound file. The token is NOT consumed, so it can be used
+// streams the bound file — local or S3 — with Range support so images, text,
+// and video can stream and seek. The token is NOT consumed, so it can be used
 // multiple times (e.g., on window resize or reload).
 func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig) {
 	token := r.PathValue("token")
@@ -95,9 +150,13 @@ func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig
 		writeError(w, http.StatusBadRequest, "missing token")
 		return
 	}
-	path, ok := cfg.registry.Get(token)
+	path, kind, ok := cfg.registry.Get(token)
 	if !ok {
 		writeError(w, http.StatusNotFound, "this preview link is no longer valid")
+		return
+	}
+	if kind == preview.KindS3 {
+		streamS3PreviewObject(w, r, cfg, path)
 		return
 	}
 	// Open the file
@@ -113,13 +172,140 @@ func servePreviewToken(w http.ResponseWriter, r *http.Request, cfg previewConfig
 		writeError(w, http.StatusInternalServerError, "could not stat file")
 		return
 	}
-	// Set headers for streaming
+	// Set headers for streaming; ServeContent honors the Range header and
+	// answers 206 Partial Content (or 416) for byte-range requests.
 	w.Header().Set("Content-Type", mimeTypeForPath(path))
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Cache-Control", "public, max-age=3600") // Allow caching for 1 hour
 	w.Header().Set("Accept-Ranges", "bytes")
-	// Stream the file
-	_, _ = io.Copy(w, f)
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+// streamS3PreviewObject streams a bound S3 object to the client. A Range
+// request is forwarded to GetObject (a single byte range), answered with
+// 206 Partial Content and a Content-Range header; an unsatisfiable range gets
+// 416. Without a Range header the whole object streams with 200.
+func streamS3PreviewObject(w http.ResponseWriter, r *http.Request, cfg previewConfig, vpath string) {
+	s3Roots := cfg.s3()
+	if s3Roots == nil {
+		writeError(w, http.StatusInternalServerError, "s3 roots are not available")
+		return
+	}
+	root, key, err := s3Roots.Resolve(vpath)
+	if err != nil {
+		writeError(w, previewStatus(err), previewMessage(err))
+		return
+	}
+	size, err := root.HeadSize(r.Context(), key)
+	if err != nil {
+		writeError(w, previewStatus(err), previewMessage(err))
+		return
+	}
+	if size < 0 {
+		// The object was deleted after the token was issued.
+		writeError(w, http.StatusNotFound, "the file is no longer available")
+		return
+	}
+	w.Header().Set("Content-Type", mimeTypeForPath(key))
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Accept-Ranges", "bytes")
+
+	rng, unsatisfiable := parseByteRange(r.Header.Get("Range"), size)
+	if unsatisfiable {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		writeError(w, http.StatusRequestedRangeNotSatisfiable, "range not satisfiable")
+		return
+	}
+	resp, err := root.Client.GetObject(r.Context(), &s3.GetObjectInput{
+		Bucket: aws.String(root.Bucket),
+		Key:    aws.String(key),
+		Range:  rangeHeader(rng),
+	})
+	if err != nil {
+		writeError(w, previewStatus(err), previewMessage(err))
+		return
+	}
+	defer resp.Body.Close()
+	if rng != nil {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rng.start, rng.end, size))
+		w.Header().Set("Content-Length", strconv.FormatInt(rng.end-rng.start+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+	} else {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
+	_, _ = io.Copy(w, resp.Body)
+}
+
+// rangeHeader renders a resolved byte range as the S3 GetObject Range
+// parameter ("bytes=start-end"), or nil for a full-object read.
+func rangeHeader(rng *byteRange) *string {
+	if rng == nil {
+		return nil
+	}
+	return aws.String(fmt.Sprintf("bytes=%d-%d", rng.start, rng.end))
+}
+
+// byteRange is a resolved single HTTP byte range (inclusive on both ends).
+type byteRange struct {
+	start int64
+	end   int64
+}
+
+// parseByteRange parses an HTTP Range header against a resource of the given
+// size. It supports the single-range forms media players use ("bytes=start-end",
+// "bytes=start-", "bytes=-suffix"). Multiple ranges, other units, and invalid
+// syntax are ignored (rng is nil, the full body is served), matching how
+// http.ServeContent treats them. A syntactically valid range outside the
+// resource reports unsatisfiable=true so the caller can answer 416.
+func parseByteRange(header string, size int64) (rng *byteRange, unsatisfiable bool) {
+	header = strings.TrimSpace(header)
+	const prefix = "bytes="
+	if !strings.HasPrefix(header, prefix) {
+		return nil, false
+	}
+	spec := strings.TrimSpace(header[len(prefix):])
+	// Multi-range requests are ignored: serve the whole body instead.
+	if strings.Contains(spec, ",") {
+		return nil, false
+	}
+	dash := strings.Index(spec, "-")
+	if dash < 0 {
+		return nil, false
+	}
+	startStr := strings.TrimSpace(spec[:dash])
+	endStr := strings.TrimSpace(spec[dash+1:])
+	if startStr == "" {
+		// Suffix range: the last N bytes.
+		n, err := strconv.ParseInt(endStr, 10, 64)
+		if err != nil || n <= 0 {
+			return nil, false
+		}
+		if size <= 0 {
+			return nil, true
+		}
+		start := size - n
+		if start < 0 {
+			start = 0
+		}
+		return &byteRange{start: start, end: size - 1}, false
+	}
+	start, err := strconv.ParseInt(startStr, 10, 64)
+	if err != nil || start < 0 {
+		return nil, false
+	}
+	if start >= size {
+		return nil, true
+	}
+	end := size - 1
+	if endStr != "" {
+		parsedEnd, err := strconv.ParseInt(endStr, 10, 64)
+		if err != nil || parsedEnd < start {
+			return nil, false
+		}
+		if parsedEnd < end {
+			end = parsedEnd
+		}
+	}
+	return &byteRange{start: start, end: end}, false
 }
 
 // PreviewTextExtensions returns the list of text file extensions that can be previewed.
@@ -289,21 +475,25 @@ func mimeTypeForPath(path string) string {
 	}
 }
 
-// previewStatus maps an fs resolution error to an HTTP status.
+// previewStatus maps an fs or s3fs resolution error to an HTTP status.
 func previewStatus(err error) int {
 	switch {
-	case errors.Is(err, fs.ErrOutsideRoots):
+	case errors.Is(err, fs.ErrOutsideRoots), errors.Is(err, s3fs.ErrOutsideRoots):
 		return http.StatusForbidden
+	case errors.Is(err, s3fs.ErrNotFound):
+		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError
 	}
 }
 
-// previewMessage maps an fs resolution error to a user-facing message.
+// previewMessage maps an fs or s3fs resolution error to a user-facing message.
 func previewMessage(err error) string {
 	switch {
-	case errors.Is(err, fs.ErrOutsideRoots):
+	case errors.Is(err, fs.ErrOutsideRoots), errors.Is(err, s3fs.ErrOutsideRoots):
 		return "access denied: path is outside allowed folders"
+	case errors.Is(err, s3fs.ErrNotFound):
+		return "path does not exist"
 	default:
 		return "could not open file"
 	}

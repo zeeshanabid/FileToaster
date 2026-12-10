@@ -1016,10 +1016,11 @@ func TestServeConfigPreviewExtensions(t *testing.T) {
 	// Use the same preview extensions as the main server
 	textExts := []string{"txt", "md", "json", "go"}
 	imageExts := []string{"jpg", "png", "gif"}
+	videoExts := []string{"mp4", "webm"}
 
 	srv := NewServer(svc, logger,
 		WithUploadStaging(tmpDir, sessions, resolve),
-		WithPreviewExtensions(textExts, imageExts),
+		WithPreviewExtensions(textExts, imageExts, videoExts),
 	)
 
 	rec := httptest.NewRecorder()
@@ -1032,6 +1033,7 @@ func TestServeConfigPreviewExtensions(t *testing.T) {
 		MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
 		PreviewTextExtensions  []string `json:"previewTextExtensions"`
 		PreviewImageExtensions []string `json:"previewImageExtensions"`
+		PreviewVideoExtensions []string `json:"previewVideoExtensions"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -1068,6 +1070,21 @@ func TestServeConfigPreviewExtensions(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("expected image extension %q not found", ext)
+		}
+	}
+	if len(cfg.PreviewVideoExtensions) != len(videoExts) {
+		t.Errorf("PreviewVideoExtensions length = %d, want %d", len(cfg.PreviewVideoExtensions), len(videoExts))
+	}
+	for _, ext := range videoExts {
+		found := false
+		for _, e := range cfg.PreviewVideoExtensions {
+			if e == ext {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected video extension %q not found", ext)
 		}
 	}
 }

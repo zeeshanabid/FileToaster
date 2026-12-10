@@ -60,7 +60,7 @@ func blockUsage(p string) int64 {
 }
 
 func infoBody(paths ...string) *bytes.Reader {
-	b, _ := json.Marshal(fsInfoRequest{Paths: paths})
+	b, _ := json.Marshal(map[string]any{"paths": paths})
 	return bytes.NewReader(b)
 }
 

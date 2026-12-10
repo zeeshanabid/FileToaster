@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,6 +47,49 @@ type AllowedPath struct {
 	Env string `yaml:"env"`
 }
 
+// S3CompatibleRoot is a single S3-compatible storage root (AWS S3, MinIO,
+// DigitalOcean Spaces, Wasabi, Backblaze B2, etc.) the server may serve
+// alongside local allowed_paths roots. It is rendered on the frontend as one
+// folder icon with an S3 marker: Name is the label shown, and the root serves
+// objects under Bucket (optionally restricted to Prefix).
+//
+// Credentials come from exactly one source per key:
+//   - AccessKey + SecretKey: literal values in the config file.
+//   - AccessKeyVar + SecretKeyVar: names of environment variables holding the
+//     values. The variables must exist and be non-empty at startup; they are
+//     resolved into AccessKey/SecretKey and the *Var fields are cleared.
+//
+// At least one of AccessKey or AccessKeyVar must be set, and exactly one per
+// key (not both, not neither). Same for SecretKey/SecretKeyVar.
+type S3CompatibleRoot struct {
+	// Name is the label shown on the folder icon. Mandatory, and must be
+	// unique across local and S3 roots.
+	Name string `yaml:"name"`
+	// Bucket is the S3 bucket name. Mandatory.
+	Bucket string `yaml:"bucket"`
+	// Endpoint is an optional custom S3-compatible endpoint URL (e.g.
+	// "https://nyc3.digitaloceanspaces.com" or "http://minio:9000"). Empty
+	// means the default AWS S3 endpoint.
+	Endpoint string `yaml:"endpoint,omitempty"`
+	// Region is the optional bucket region (e.g. "us-east-1").
+	Region string `yaml:"region,omitempty"`
+	// AccessKey is the literal S3 access key ID. Mutually exclusive with
+	// AccessKeyVar.
+	AccessKey string `yaml:"access_key,omitempty"`
+	// AccessKeyVar names an environment variable holding the access key ID.
+	// Mutually exclusive with AccessKey; resolved and cleared at startup.
+	AccessKeyVar string `yaml:"access_key_var,omitempty"`
+	// SecretKey is the literal S3 secret access key. Mutually exclusive with
+	// SecretKeyVar.
+	SecretKey string `yaml:"secret_key,omitempty"`
+	// SecretKeyVar names an environment variable holding the secret access
+	// key. Mutually exclusive with SecretKey; resolved and cleared at startup.
+	SecretKeyVar string `yaml:"secret_key_var,omitempty"`
+	// Prefix is an optional object-key prefix so the root serves only a
+	// subdirectory of the bucket (e.g. "production/"). May be empty.
+	Prefix string `yaml:"prefix,omitempty"`
+}
+
 // Config holds all runtime settings.
 type Config struct {
 	// Addr is the TCP address the HTTP server binds to.
@@ -55,6 +99,10 @@ type Config struct {
 	// display Name and the directory itself, supplied as an absolute Path or
 	// resolved from an Env variable. See AllowedPath for the rules.
 	AllowedPaths []AllowedPath `yaml:"allowed_paths"`
+	// S3CompatibleRoots are the S3-compatible storage roots served alongside
+	// the local AllowedPaths. Every file operation must stay within one of
+	// these roots or a local root. See S3CompatibleRoot for the rules.
+	S3CompatibleRoots []S3CompatibleRoot `yaml:"s3_compatible_roots,omitempty"`
 	// MaxParallelTasks bounds the task worker pool. Overflow waits in a queue.
 	MaxParallelTasks int `yaml:"max_parallel_tasks"`
 	// ShutdownTimeout bounds graceful shutdown, in seconds: how long the pool
@@ -314,8 +362,19 @@ addr: ":8080"
 # Directories the server serves. Each entry has a display name and either an
 # absolute path or an env var name (resolved to a single absolute directory).
 allowed_paths:
-    - name: Home
-      path: %s
+  - name: Home
+    path: %s
+# S3-compatible storage roots served alongside the local roots. Each entry
+# needs a unique name, a bucket, and credentials from exactly one source per
+# key (access_key or access_key_var, secret_key or secret_key_var).
+# s3_compatible_roots:
+#   - name: "My S3 Bucket"
+#     bucket: "my-bucket"
+#     endpoint: "https://s3.amazonaws.com"
+#     region: "us-east-1"
+#     access_key_var: "MY_ACCESS_KEY_VAR"
+#     secret_key_var: "MY_SECRET_VAR"
+#     prefix: "optional/prefix/path"
 max_parallel_tasks: 4
 # Graceful shutdown: seconds to let running operations finish after a shutdown
 # signal before forcibly cancelling them and exiting the server (0 = immediate).
@@ -415,6 +474,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid configuration in %q: %w", path, err)
 	}
 	cfg.resolveAllowedPaths()
+	cfg.resolveS3Roots()
 	// The built-in tmp_dir default may be created on start; a user-specified
 	// tmp_dir was already required to exist by Validate, so only ensure the
 	// default location exists here.
@@ -498,10 +558,17 @@ func checkMissingConfigFields(raw map[string]any, cfg *Config) {
 			continue
 		}
 		// Extract the yaml key name (before any comma options like ",omitempty")
-		key := strings.Split(yamlTag, ",")[0]
+		parts := strings.Split(yamlTag, ",")
+		key := parts[0]
+		// Optional fields (marked omitempty) are legitimately absent from the
+		// file, so they never warn about a missing value.
+		optional := len(parts) > 1 && strings.Contains(parts[1], "omitempty")
 
 		// Skip fields that are not in the raw map (i.e., not explicitly set in config file)
 		if _, ok := raw[key]; !ok {
+			if optional {
+				continue
+			}
 			// Get the default value for this field
 			defaultVal := defaultsV.Field(i).Interface()
 			slog.Warn("config value not set, using default", "key", key, "default", defaultVal)
@@ -735,21 +802,6 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("FILETOASTER_SESSION_SECRET"); v != "" {
 		c.SessionSecret = v
 	}
-	if v := os.Getenv("FILETOASTER_ALLOWED_PATHS"); v != "" {
-		raw := splitAndTrim(v)
-		aps := make([]AllowedPath, 0, len(raw))
-		for _, p := range raw {
-			if !filepath.IsAbs(p) {
-				continue // skip invalid paths; validation will catch them in Validate()
-			}
-			info, err := os.Stat(p)
-			if err != nil || !info.IsDir() {
-				continue // skip non-existent or non-directory paths
-			}
-			aps = append(aps, AllowedPath{Name: displayName(p), Path: p})
-		}
-		c.AllowedPaths = aps
-	}
 	if v := os.Getenv("FILETOASTER_DEBUG"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Debug = b
@@ -773,20 +825,6 @@ func (c *Config) applyEnvOverrides() {
 	}
 }
 
-// splitAndTrim splits a comma/space-separated env value into non-empty parts.
-func splitAndTrim(s string) []string {
-	parts := strings.FieldsFunc(s, func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n'
-	})
-	out := parts[:0:0]
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // resolveAllowedPaths consumes each entry's Env by resolving it to a concrete
 // absolute Path (env is used only when Path is empty, so Path takes precedence)
 // and clears the Env field so the resolved path is what the server serves. This
@@ -806,15 +844,98 @@ func (c *Config) resolveAllowedPaths() {
 	}
 }
 
-// displayName returns a reasonable icon label for a raw path taken from the
-// FILETOASTER_ALLOWED_PATHS env var. It uses the path's base element, falling
-// back to "Files" for roots like "/" or ".".
-func displayName(path string) string {
-	base := filepath.Base(filepath.Clean(path))
-	if base == "." || base == "/" || base == string(filepath.Separator) {
-		return "Files"
+// validateS3Root checks a single S3CompatibleRoot entry. It returns one error
+// string per problem found, labelled with the entry index. Rules:
+//   - Name and Bucket are mandatory and Name must be unique across all roots
+//     (local and S3 combined) — uniqueness across root types is checked by the
+//     caller via the labels it passes here (see Validate).
+//   - Exactly one of AccessKey/AccessKeyVar and exactly one of
+//     SecretKey/SecretKeyVar must be set.
+//   - If a *Var field is set, the referenced environment variable must exist
+//     and be non-empty.
+//   - Prefix must not escape upward (no ".." path segments).
+func validateS3Root(root S3CompatibleRoot, i int) []string {
+	var errs []string
+	label := fmt.Sprintf("s3_compatible_roots[%d]", i)
+
+	if strings.TrimSpace(root.Name) == "" {
+		errs = append(errs, label+" name is required")
 	}
-	return base
+	if strings.TrimSpace(root.Bucket) == "" {
+		errs = append(errs, label+" bucket is required")
+	}
+	if strings.TrimSpace(root.Endpoint) != "" {
+		if err := validateS3Endpoint(root.Endpoint); err != nil {
+			errs = append(errs, fmt.Sprintf("%s %s", label, err))
+		}
+	}
+	if p := strings.TrimSpace(root.Prefix); p != "" {
+		cleaned := strings.TrimPrefix(strings.TrimSpace(p), "/")
+		for _, seg := range strings.Split(cleaned, "/") {
+			if seg == ".." {
+				errs = append(errs, fmt.Sprintf("%s prefix %q must not contain \"..\" segments", label, p))
+				break
+			}
+		}
+	}
+
+	errs = append(errs, validateS3KeyPair(label, "access_key", root.AccessKey, "access_key_var", root.AccessKeyVar)...)
+	errs = append(errs, validateS3KeyPair(label, "secret_key", root.SecretKey, "secret_key_var", root.SecretKeyVar)...)
+
+	return errs
+}
+
+// validateS3KeyPair checks the mutual-exclusivity rule for one credential:
+// exactly one of the literal value or its env-var reference must be set, and a
+// referenced env var must exist and be non-empty.
+func validateS3KeyPair(label, literalField, literal, varField, varName string) []string {
+	hasLiteral := strings.TrimSpace(literal) != ""
+	hasVar := strings.TrimSpace(varName) != ""
+	switch {
+	case hasLiteral && hasVar:
+		return []string{fmt.Sprintf("%s %s and %s are mutually exclusive (set exactly one)", label, literalField, varField)}
+	case !hasLiteral && !hasVar:
+		return []string{fmt.Sprintf("%s must set one of %s or %s", label, literalField, varField)}
+	case hasVar && strings.TrimSpace(os.Getenv(varName)) == "":
+		return []string{fmt.Sprintf("%s %s references env var %q which is not set or is empty", label, varField, varName)}
+	}
+	return nil
+}
+
+// validateS3Endpoint verifies an optional custom endpoint is an absolute
+// http(s) URL. An empty endpoint (default AWS) is accepted.
+func validateS3Endpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("endpoint %q is not a valid URL: %w", endpoint, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("endpoint %q must use the http or https scheme", endpoint)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("endpoint %q has no host", endpoint)
+	}
+	return nil
+}
+
+// resolveS3Roots resolves each S3 root's AccessKeyVar/SecretKeyVar to their
+// environment values, stores them in AccessKey/SecretKey, and clears the *Var
+// fields so resolved credentials are what the server uses. Like
+// resolveAllowedPaths this mutates the config and runs only in Load, not in
+// LoadForEdit (which persists the file's own values).
+func (c *Config) resolveS3Roots() {
+	for i := range c.S3CompatibleRoots {
+		root := &c.S3CompatibleRoots[i]
+		if strings.TrimSpace(root.AccessKey) == "" && strings.TrimSpace(root.AccessKeyVar) != "" {
+			root.AccessKey = os.Getenv(root.AccessKeyVar)
+		}
+		if strings.TrimSpace(root.SecretKey) == "" && strings.TrimSpace(root.SecretKeyVar) != "" {
+			root.SecretKey = os.Getenv(root.SecretKeyVar)
+		}
+		root.Prefix = strings.Trim(strings.TrimSpace(root.Prefix), "/")
+		root.AccessKeyVar = ""
+		root.SecretKeyVar = ""
+	}
 }
 
 // tmpDirIsDefault reports whether TMPDir is the built-in default location rather
@@ -906,6 +1027,33 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	for i, root := range c.S3CompatibleRoots {
+		errs = append(errs, validateS3Root(root, i)...)
+	}
+
+	// Root names must be unique across local and S3 roots: the frontend keys
+	// its routing off the name.
+	seen := make(map[string]bool, len(c.AllowedPaths)+len(c.S3CompatibleRoots))
+	for _, ap := range c.AllowedPaths {
+		name := strings.TrimSpace(ap.Name)
+		if name != "" {
+			if seen[name] {
+				errs = append(errs, fmt.Sprintf("root name %q is used more than once", name))
+			}
+			seen[name] = true
+		}
+	}
+	for _, root := range c.S3CompatibleRoots {
+		name := strings.TrimSpace(root.Name)
+		if name == "" {
+			continue // already reported as missing
+		}
+		if seen[name] {
+			errs = append(errs, fmt.Sprintf("root name %q is used more than once", name))
+		}
+		seen[name] = true
+	}
+
 	if c.MaxParallelTasks < 1 {
 		errs = append(errs, "max_parallel_tasks must be at least 1")
 	}
@@ -984,12 +1132,20 @@ func (c *Config) Validate() error {
 }
 
 // Save writes the config to path atomically with 0600 permissions, since it may
-// contain the session secret.
+// contain the session secret. YAML is marshalled with 2-space indentation to
+// match the example configs.
 func (c *Config) Save(path string) error {
-	data, err := yaml.Marshal(c)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(c); err != nil {
+		enc.Close()
 		return fmt.Errorf("marshal config: %w", err)
 	}
+	if err := enc.Close(); err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	data := buf.Bytes()
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, ConfigFileMode); err != nil {
 		return err
