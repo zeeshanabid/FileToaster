@@ -32,6 +32,7 @@
 - [Limitations](#limitations)
 - [Docker & Docker Run](#docker--docker-run)
 - [Other Installation Methods](#other-installation-methods)
+- [S3-Compatible Storage Roots](#s3-compatible-storage-roots)
 - [Configuration](#configuration)
   - [Config File Parameters](#config-file-parameters)
   - [Config File Example](#config-file-example)
@@ -153,6 +154,100 @@ FILETOASTER_SESSION_SECRET="$(openssl rand -hex 32)" ./server/bin/server
 ```
 
 The binary will be at `server/bin/server` (or `server/bin/filetoaster` in Docker build).
+
+---
+
+## S3-Compatible Storage Roots
+
+FileToaster supports **S3-compatible storage roots** (AWS S3, MinIO, DigitalOcean Spaces, Wasabi, Backblaze B2, Google Cloud Storage, etc.) that appear alongside local roots on the desktop with full feature parity.
+
+### Key Features
+
+| Feature | Description |
+|---------|-------------|
+| **Multiple Providers** | Works with any S3-compatible API (AWS S3, MinIO, DigitalOcean Spaces, Wasabi, Backblaze B2, GCS, etc.) |
+| **Authentication** | Access Key + Secret Key per root with support for environment variable references (`access_key_var`, `secret_key_var`) |
+| **Full Parity** | All operations work identically to local roots: list, download, upload, delete, copy, move, rename, mkdir, info, search, compress, decompress, preview |
+| **Cross-Type Operations** | Seamless copy/move between local↔local, S3↔local, and S3↔S3 (same or different endpoints) |
+| **UI Integration** | S3 roots appear as folder icons with a distinguishing S3 marker badge |
+| **Security** | Path traversal protection (no `../` escapes), credentials resolved at startup and cleared from memory |
+
+### Configuration
+
+Add `s3_compatible_roots` array to your config.yaml alongside `allowed_paths`:
+
+```yaml
+s3_compatible_roots:
+  - name: "AWS S3 Bucket"
+    bucket: "my-app-data"
+    endpoint: "https://s3.amazonaws.com"
+    region: "us-east-1"
+    access_key_var: "AWS_ACCESS_KEY_ID"
+    secret_key_var: "AWS_SECRET_ACCESS_KEY"
+    prefix: "production/"
+
+  - name: "MinIO Local"
+    bucket: "filetoaster"
+    endpoint: "http://minio:9000"
+    region: "us-east-1"
+    access_key: "minioadmin"
+    secret_key: "minioadmin"
+    prefix: ""
+
+  - name: "DigitalOcean Spaces"
+    bucket: "my-space"
+    endpoint: "https://nyc3.digitaloceanspaces.com"
+    region: "nyc3"
+    access_key_var: "DO_SPACES_KEY"
+    secret_key_var: "DO_SPACES_SECRET"
+    prefix: "backups/"
+```
+
+### Credential Configuration
+
+- **Exactly one** of `access_key` or `access_key_var` must be set (not both, not neither)
+- **Exactly one** of `secret_key` or `secret_key_var` must be set (not both, not neither)
+- If `*_var` is used, the referenced environment variable **must exist and be non-empty at startup**
+- At startup, all `*_var` references are resolved to their values and the `*_var` fields are cleared from memory
+
+### Supported Operations
+
+| Operation | Local | S3 | Cross-Type (Local↔S3, S3↔S3) |
+|-----------|-------|-----|------------------------------|
+| List | ✅ | ✅ | N/A |
+| Download | ✅ | ✅ | ✅ |
+| Upload | ✅ | ✅ | ✅ |
+| Delete | ✅ | ✅ | ✅ |
+| Copy | ✅ | ✅ | ✅ |
+| Move | ✅ | ✅ | ✅ |
+| Rename | ✅ | ✅ | ✅ |
+| Mkdir | ✅ | ✅ | N/A |
+| Info | ✅ | ✅ | N/A |
+| Search | ✅ | ✅ | N/A |
+| Compress | ✅ | ✅ | ✅ |
+| Decompress | ✅ | ✅ | ✅ |
+| Preview | ✅ | ✅ | N/A |
+| Truncate | ✅ | ❌ | N/A |
+
+### Unsupported Operations (Hidden in UI)
+
+1. **Truncate** - S3 objects are immutable; would require download → truncate → re-upload (not atomic)
+2. **Hard Links / Inode Operations** - S3 has no concept of hard links, inodes
+3. **File Permissions (chmod/chown)** - S3 uses ACLs/IAM policies, not Unix permissions
+4. **Symlinks** - S3 has no symlink support
+5. **Extended Attributes** - Limited to S3 object metadata/tags
+6. **Atomic Rename Across Buckets** - Cross-bucket rename requires copy+delete (not atomic)
+
+### Cross-Type Transfer Details
+
+- **Local → S3**: Stream local file → S3 multipart upload
+- **S3 → Local**: S3 GetObject → write to local filesystem
+- **S3 → S3 (same endpoint)**: Server-side CopyObject (fast, no data transfer through server)
+- **S3 → S3 (different endpoints)**: Download to tmp_dir → Upload (uses temporary staging)
+
+### Temporary Storage
+
+Operations requiring download-process-upload (compress, decompress, cross-endpoint copy/move) use the existing `tmp_dir` with the same cleanup routine (`upload_stale_after`, `upload_sweep_interval`).
 
 ---
 
