@@ -229,7 +229,7 @@ s3_compatible_roots:
 | Preview | ✅ | ✅ | N/A |
 | Truncate | ✅ | ❌ | N/A |
 
-### Unsupported Operations (Hidden in UI)
+### Unsupported Operations
 
 1. **Truncate** - S3 objects are immutable; would require download → truncate → re-upload (not atomic)
 2. **Hard Links / Inode Operations** - S3 has no concept of hard links, inodes
