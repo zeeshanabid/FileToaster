@@ -206,6 +206,33 @@ func (f *fakeS3) CopyObject(_ context.Context, params *s3.CopyObjectInput, _ ...
 	return &s3.CopyObjectOutput{}, nil
 }
 
+func (f *fakeS3) UploadPartCopy(_ context.Context, params *s3.UploadPartCopyInput, _ ...func(*s3.Options)) (*s3.UploadPartCopyOutput, error) {
+	up, ok := f.uploads[aws.ToString(params.UploadId)]
+	if !ok {
+		return nil, errors.New("unknown upload")
+	}
+	src := aws.ToString(params.CopySource)
+	if i := strings.Index(src, "/"); i >= 0 {
+		src = src[i+1:]
+	}
+	obj, ok := f.objects[src]
+	if !ok {
+		return nil, &s3types.NotFound{Message: aws.String("source not found")}
+	}
+	// Honor CopySourceRange ("bytes=start-end") by slicing the source data.
+	data := obj.data
+	if r := aws.ToString(params.CopySourceRange); r != "" {
+		var start, end int64
+		if _, err := fmt.Sscanf(r, "bytes=%d-%d", &start, &end); err == nil && start >= 0 && end >= start && end < int64(len(obj.data)) {
+			data = obj.data[start : end+1]
+		}
+	}
+	up.parts[aws.ToInt32(params.PartNumber)] = data
+	return &s3.UploadPartCopyOutput{CopyPartResult: &s3types.CopyPartResult{
+		ETag: aws.String(fmt.Sprintf("etag-%d", aws.ToInt32(params.PartNumber))),
+	}}, nil
+}
+
 func (f *fakeS3) DeleteObject(_ context.Context, params *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
 	if f.failDelete != nil {
 		err := f.failDelete
@@ -275,7 +302,7 @@ func TestResolveEmptyPrefix(t *testing.T) {
 func TestResolveRejects(t *testing.T) {
 	roots := testRoots(t, "bucket", "prod", newFakeS3())
 	cases := []string{
-		"/local/path",          // not an S3 virtual path
+		"/local/path",              // not an S3 virtual path
 		"/__s3__/unknown/x",        // unknown root
 		"/__s3__/bucket/../secret", // traversal
 		"/__s3__/bucket/a/../../b", // traversal mid-path

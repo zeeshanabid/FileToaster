@@ -121,6 +121,31 @@ func (f *s3Fake) CopyObject(_ context.Context, params *s3.CopyObjectInput, _ ...
 	return &s3.CopyObjectOutput{}, nil
 }
 
+func (f *s3Fake) UploadPartCopy(_ context.Context, params *s3.UploadPartCopyInput, _ ...func(*s3.Options)) (*s3.UploadPartCopyOutput, error) {
+	up, ok := f.uploads[aws.ToString(params.UploadId)]
+	if !ok {
+		return nil, errors.New("unknown upload")
+	}
+	src := aws.ToString(params.CopySource)
+	if i := strings.Index(src, "/"); i >= 0 {
+		src = src[i+1:]
+	}
+	data, ok := f.objects[src]
+	if !ok {
+		return nil, &s3types.NotFound{Message: aws.String("source not found")}
+	}
+	if r := aws.ToString(params.CopySourceRange); r != "" {
+		var start, end int64
+		if _, err := fmt.Sscanf(r, "bytes=%d-%d", &start, &end); err == nil && start >= 0 && end >= start && end < int64(len(data)) {
+			data = data[start : end+1]
+		}
+	}
+	up.parts[aws.ToInt32(params.PartNumber)] = data
+	return &s3.UploadPartCopyOutput{CopyPartResult: &s3types.CopyPartResult{
+		ETag: aws.String("etag"),
+	}}, nil
+}
+
 func (f *s3Fake) DeleteObject(_ context.Context, params *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
 	delete(f.objects, aws.ToString(params.Key))
 	return &s3.DeleteObjectOutput{}, nil
@@ -269,6 +294,74 @@ func TestS3CopyS3ToS3SameEndpointUsesCopy(t *testing.T) {
 	}
 	if string(f.objects["dest/a.txt"]) != "data" {
 		t.Errorf("dest object missing")
+	}
+}
+
+func TestS3CopyS3ToS3ProgressReporting(t *testing.T) {
+	f := newS3Fake()
+	data := make([]byte, 1024)
+	f.put("src/large.txt", data)
+	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
+
+	plan, err := S3CopyResolve(context.Background(), nil, roots, []string{"/__s3__/b/src/large.txt"}, "/__s3__/b/dest")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	prog := &task.Progression{}
+	prog.SetTotal(1024, 1)
+
+	if err := S3CopyRun(context.Background(), plan, prog, DefaultS3CopyConfig(), nil, roots); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Small files (< multipartThreshold) use a single atomic CopyObject with
+	// no incremental byte reporting; the file counter still advances.
+	snap := prog.Snapshot()
+	if snap.FilesDone != 1 {
+		t.Errorf("files done = %d, want 1", snap.FilesDone)
+	}
+	if string(f.objects["dest/large.txt"]) != string(data) {
+		t.Errorf("dest object content mismatch")
+	}
+}
+
+func TestS3CopyS3ToS3CrossEndpointProgressReporting(t *testing.T) {
+	tmp := t.TempDir()
+	f1, f2 := newS3Fake(), newS3Fake()
+	data := make([]byte, 2048) // 2 KiB
+	f1.put("src/big.txt", data)
+	roots := s3RootsFor(t,
+		map[string]*s3Fake{"a": f1, "b": f2},
+		config.S3CompatibleRoot{Name: "a", Bucket: "bucket", Endpoint: "https://a.example", AccessKey: "k", SecretKey: "s"},
+		config.S3CompatibleRoot{Name: "b", Bucket: "bucket", Endpoint: "https://b.example", AccessKey: "k", SecretKey: "s"},
+	)
+
+	plan, err := S3CopyResolve(context.Background(), nil, roots, []string{"/__s3__/a/src/big.txt"}, "/__s3__/b/dest")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	prog := &task.Progression{}
+	prog.SetTotal(2048, 1)
+
+	cfg := &S3CopyConfig{BufferSize: 8 << 20, TmpDir: tmp}
+	if err := S3CopyRun(context.Background(), plan, prog, cfg, nil, roots); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Verify progress was reported during download phase
+	snap := prog.Snapshot()
+	if snap.Done != 2048 {
+		t.Errorf("progress done = %d, want 2048", snap.Done)
+	}
+	if snap.FilesDone != 1 {
+		t.Errorf("files done = %d, want 1", snap.FilesDone)
+	}
+
+	// Verify data was copied
+	if string(f2.objects["dest/big.txt"]) != string(data) {
+		t.Errorf("dest object content mismatch")
 	}
 }
 

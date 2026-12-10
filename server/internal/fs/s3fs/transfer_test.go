@@ -122,6 +122,62 @@ func TestTransferUploadMultipartEmpty(t *testing.T) {
 	}
 }
 
+func TestTransferCopyObjectBetweenMultipartProgress(t *testing.T) {
+	f := newFakeS3()
+	root := newTestRoot(t, f).Root("b")
+	ctx := context.Background()
+
+	// Above multipartThreshold so the multipart copy path is exercised:
+	// two full parts plus a remainder.
+	payload := bytes.Repeat([]byte("c"), multipartThreshold+partSize+123)
+	f.putData("src/big.bin", payload)
+
+	var copied int64
+	if err := CopyObjectBetween(ctx, root, root, "src/big.bin", "dst/big.bin", int64(len(payload)), func(n int64) { copied += n }); err != nil {
+		t.Fatalf("CopyObjectBetween: %v", err)
+	}
+	obj, ok := f.objects["dst/big.bin"]
+	if !ok {
+		t.Fatal("copied object missing")
+	}
+	if obj.size != int64(len(payload)) {
+		t.Errorf("size = %d, want %d", obj.size, len(payload))
+	}
+	if !bytes.Equal(obj.data, payload) {
+		t.Error("copied content mismatch")
+	}
+	if copied != int64(len(payload)) {
+		t.Errorf("bytes reported = %d, want %d", copied, len(payload))
+	}
+	if len(f.uploads) != 0 {
+		t.Errorf("uploads not cleaned: %v", f.uploads)
+	}
+}
+
+func TestTransferCopyObjectBetweenSmallUsesCopyObject(t *testing.T) {
+	f := newFakeS3()
+	root := newTestRoot(t, f).Root("b")
+	ctx := context.Background()
+
+	f.putData("src/small.bin", []byte("tiny"))
+
+	var copied int64
+	if err := CopyObjectBetween(ctx, root, root, "src/small.bin", "dst/small.bin", 4, func(n int64) { copied += n }); err != nil {
+		t.Fatalf("CopyObjectBetween: %v", err)
+	}
+	obj, ok := f.objects["dst/small.bin"]
+	if !ok {
+		t.Fatal("copied object missing")
+	}
+	if !bytes.Equal(obj.data, []byte("tiny")) {
+		t.Error("copied content mismatch")
+	}
+	// Single CopyObject path reports no incremental bytes.
+	if copied != 0 {
+		t.Errorf("bytes reported = %d, want 0 for small copy", copied)
+	}
+}
+
 func TestTransferDeleteKeys(t *testing.T) {
 	f := newFakeS3()
 	root := newTestRoot(t, f).Root("b")

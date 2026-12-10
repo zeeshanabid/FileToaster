@@ -469,21 +469,19 @@ func copyFileEndpoint(ctx context.Context, src, dst endpoint, prog *task.Progres
 // a temporary file under cfg.TmpDir.
 func copyS3ToS3(ctx context.Context, src, dst endpoint, prog *task.Progression, cfg *S3CopyConfig, relay *s3Relay) error {
 	if sameS3Target(src.root, dst.root) {
-		_, err := src.root.Client.CopyObject(ctx, &s3.CopyObjectInput{
-			Bucket:     aws.String(dst.root.Bucket),
-			CopySource: aws.String(src.root.Bucket + "/" + src.key),
-			Key:        aws.String(dst.key),
-		})
+		size, err := src.root.HeadSize(ctx, src.key)
 		if err != nil {
 			return err
 		}
-		if size, err := src.root.HeadSize(ctx, src.key); err == nil && size > 0 {
-			prog.AddBytes(size)
+		// Large objects are copied server-side in multipart chunks
+		// (UploadPartCopy), reporting progress after each part; smaller
+		// objects use a single CopyObject.
+		if err := s3fs.CopyObjectBetween(ctx, src.root, dst.root, src.key, dst.key, size, prog.AddBytes); err != nil {
+			return err
 		}
 		prog.AddFile()
 		return nil
 	}
-	// Cross-endpoint: download to a temp file, then upload.
 	tmp, err := relay.File("s3copy")
 	if err != nil {
 		return err

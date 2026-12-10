@@ -109,6 +109,10 @@ func (f *apiFakeS3) CopyObject(_ context.Context, params *s3.CopyObjectInput, _ 
 	return &s3.CopyObjectOutput{}, nil
 }
 
+func (f *apiFakeS3) UploadPartCopy(_ context.Context, _ *s3.UploadPartCopyInput, _ ...func(*s3.Options)) (*s3.UploadPartCopyOutput, error) {
+	return nil, errors.New("not used")
+}
+
 func (f *apiFakeS3) DeleteObject(_ context.Context, params *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
 	delete(f.objects, aws.ToString(params.Key))
 	return &s3.DeleteObjectOutput{}, nil

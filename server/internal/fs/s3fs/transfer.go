@@ -255,6 +255,83 @@ func (root *Root) uploadMultipart(ctx context.Context, key string, r io.Reader, 
 	return err
 }
 
+// CopyObjectBetween performs a server-side copy of an object between S3 keys
+// (same bucket, same endpoint). For objects below multipartThreshold it uses a
+// single CopyObject call. For larger objects it uses UploadPartCopy to perform
+// the copy in chunks, reporting progress through onBytes after each part
+// completes. The source root provides the client and the source key; the
+// destination root provides the destination bucket and key.
+func CopyObjectBetween(ctx context.Context, srcRoot, dstRoot *Root, srcKey, dstKey string, size int64, onBytes func(int64)) error {
+	if size < multipartThreshold {
+		_, err := srcRoot.Client.CopyObject(ctx, &s3.CopyObjectInput{
+			Bucket:     aws.String(dstRoot.Bucket),
+			CopySource: aws.String(srcRoot.Bucket + "/" + srcKey),
+			Key:        aws.String(dstKey),
+		})
+		return err
+	}
+
+	created, err := srcRoot.Client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String(dstRoot.Bucket),
+		Key:    aws.String(dstKey),
+	})
+	if err != nil {
+		return err
+	}
+	uploadID := aws.ToString(created.UploadId)
+
+	abort := func() {
+		_, _ = srcRoot.Client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+			Bucket:   aws.String(dstRoot.Bucket),
+			Key:      aws.String(dstKey),
+			UploadId: aws.String(uploadID),
+		})
+	}
+
+	var completed []s3types.CompletedPart
+	for offset, number := int64(0), int32(1); offset < size; offset += partSize {
+		if err := ctx.Err(); err != nil {
+			abort()
+			return err
+		}
+		end := min(offset+partSize, size)
+		rangeStr := fmt.Sprintf("bytes=%d-%d", offset, end-1)
+		resp, err := srcRoot.Client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
+			Bucket:          aws.String(dstRoot.Bucket),
+			CopySource:      aws.String(srcRoot.Bucket + "/" + srcKey),
+			Key:             aws.String(dstKey),
+			UploadId:        aws.String(uploadID),
+			PartNumber:      aws.Int32(number),
+			CopySourceRange: aws.String(rangeStr),
+		})
+		if err != nil {
+			abort()
+			return err
+		}
+		completed = append(completed, s3types.CompletedPart{
+			ETag:       resp.CopyPartResult.ETag,
+			PartNumber: aws.Int32(number),
+		})
+		if onBytes != nil {
+			onBytes(end - offset)
+		}
+		number++
+	}
+
+	_, err = srcRoot.Client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket:   aws.String(dstRoot.Bucket),
+		Key:      aws.String(dstKey),
+		UploadId: aws.String(uploadID),
+		MultipartUpload: &s3types.CompletedMultipartUpload{
+			Parts: completed,
+		},
+	})
+	if err != nil {
+		abort()
+	}
+	return err
+}
+
 // DeleteKeys removes the given object keys in DeleteObjects batches of up to
 // deleteBatchMax. Per-object errors reported by the service are aggregated
 // into a single error; a failed batch does not stop the remaining batches.
