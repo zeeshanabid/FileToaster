@@ -260,26 +260,15 @@ func TestLoadForEditKeepsS3VarFields(t *testing.T) {
 	}
 }
 
-func TestS3RootsEnvOverride(t *testing.T) {
+func TestS3RootsNotOverridableByEnv(t *testing.T) {
 	t.Setenv("FILETOASTER_S3_ROOTS", "- name: EnvOverrideBucket\n  bucket: override-bucket\n  access_key: a\n  secret_key: s\n")
 	yaml := s3ValidYAML(t)
 	cfg, err := Load(writeConfig(t, yaml))
 	if err != nil {
 		t.Fatalf("Load = %v", err)
 	}
-	if len(cfg.S3CompatibleRoots) != 1 || cfg.S3CompatibleRoots[0].Name != "EnvOverrideBucket" || cfg.S3CompatibleRoots[0].Bucket != "override-bucket" {
-		t.Errorf("S3CompatibleRoots override = %+v", cfg.S3CompatibleRoots)
-	}
-}
-
-func TestS3RootsEnvOverrideMalformedIgnored(t *testing.T) {
-	t.Setenv("FILETOASTER_S3_ROOTS", "- name: [unclosed")
-	cfg, err := Load(writeConfig(t, s3ValidYAML(t)))
-	if err != nil {
-		t.Fatalf("Load = %v, want malformed env override ignored", err)
-	}
-	if len(cfg.S3CompatibleRoots) != 1 || cfg.S3CompatibleRoots[0].Name != "Bucket" {
-		t.Errorf("file roots should survive malformed env override: %+v", cfg.S3CompatibleRoots)
+	if len(cfg.S3CompatibleRoots) != 1 || cfg.S3CompatibleRoots[0].Name != "Bucket" || cfg.S3CompatibleRoots[0].Bucket != "my-bucket" {
+		t.Errorf("S3CompatibleRoots should not be overridden by env, got %+v", cfg.S3CompatibleRoots)
 	}
 }
 

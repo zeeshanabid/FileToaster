@@ -415,8 +415,6 @@ All config parameters (except `admin_password_hash`) can be overridden via envir
 | `theme` | `FILETOASTER_THEME` |
 | `session_secret` | `FILETOASTER_SESSION_SECRET` |
 | `admin_user` | `FILETOASTER_ADMIN_USER` |
-| `allowed_paths` (comma-separated paths) | `FILETOASTER_ALLOWED_PATHS` |
-| `s3_compatible_roots` (YAML list) | `FILETOASTER_S3_ROOTS` |
 | Config file path | `FILETOASTER_CONFIG` |
 | *(no direct env override for hash)* | `FILETOASTER_ADMIN_PASSWORD` (sets password at runtime) |
 

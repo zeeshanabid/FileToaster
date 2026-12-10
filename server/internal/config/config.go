@@ -802,33 +802,6 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("FILETOASTER_SESSION_SECRET"); v != "" {
 		c.SessionSecret = v
 	}
-	if v := os.Getenv("FILETOASTER_ALLOWED_PATHS"); v != "" {
-		raw := splitAndTrim(v)
-		aps := make([]AllowedPath, 0, len(raw))
-		for _, p := range raw {
-			if !filepath.IsAbs(p) {
-				continue // skip invalid paths; validation will catch them in Validate()
-			}
-			info, err := os.Stat(p)
-			if err != nil || !info.IsDir() {
-				continue // skip non-existent or non-directory paths
-			}
-			aps = append(aps, AllowedPath{Name: displayName(p), Path: p})
-		}
-		c.AllowedPaths = aps
-	}
-	if v := os.Getenv("FILETOASTER_S3_ROOTS"); v != "" {
-		// The value is a YAML document matching the s3_compatible_roots config
-		// section (a list of root mappings). It replaces the file's roots; a
-		// malformed document is ignored with a warning so a bad env value does
-		// not brick startup when the file config is valid.
-		var roots []S3CompatibleRoot
-		if err := yaml.Unmarshal([]byte(v), &roots); err != nil {
-			slog.Warn("ignoring FILETOASTER_S3_ROOTS: not valid YAML", "error", err)
-		} else {
-			c.S3CompatibleRoots = roots
-		}
-	}
 	if v := os.Getenv("FILETOASTER_DEBUG"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Debug = b
@@ -850,20 +823,6 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("FILETOASTER_THEME"); v != "" {
 		c.Theme = v
 	}
-}
-
-// splitAndTrim splits a comma/space-separated env value into non-empty parts.
-func splitAndTrim(s string) []string {
-	parts := strings.FieldsFunc(s, func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n'
-	})
-	out := parts[:0:0]
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // resolveAllowedPaths consumes each entry's Env by resolving it to a concrete
@@ -977,17 +936,6 @@ func (c *Config) resolveS3Roots() {
 		root.AccessKeyVar = ""
 		root.SecretKeyVar = ""
 	}
-}
-
-// displayName returns a reasonable icon label for a raw path taken from the
-// FILETOASTER_ALLOWED_PATHS env var. It uses the path's base element, falling
-// back to "Files" for roots like "/" or ".".
-func displayName(path string) string {
-	base := filepath.Base(filepath.Clean(path))
-	if base == "." || base == "/" || base == string(filepath.Separator) {
-		return "Files"
-	}
-	return base
 }
 
 // tmpDirIsDefault reports whether TMPDir is the built-in default location rather
