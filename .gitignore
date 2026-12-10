@@ -36,6 +36,7 @@ server/frontend-build/
 
 # Compiled server binary
 server/bin/
+server/server
 
 # Frontend node dependencies (regenerate with `npm ci` from package-lock.json)
 client/node_modules/
