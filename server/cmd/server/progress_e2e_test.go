@@ -34,7 +34,7 @@ func buildCopySvc(t *testing.T, root string, maxParallel int) (http.Handler, *se
 	fsCfg := newFSConfig(cfg)
 	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
 	svc := service.NewService(cfg.MaxParallelTasks, slog.New(slog.NewTextHandler(io.Discard, nil)), "test-instance")
-	registerCopyOp(svc, roots, cfg)
+	registerCopyOp(svc, roots, nil, cfg)
 	taskSrv := protocol.NewServer(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	guard := newTestGuard(t)
 
@@ -400,8 +400,8 @@ func buildMultiOpSvc(t *testing.T, root string, maxParallel int) (http.Handler, 
 	fsCfg := newFSConfig(cfg)
 	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
 	svc := service.NewService(cfg.MaxParallelTasks, slog.New(slog.NewTextHandler(io.Discard, nil)), "test-instance")
-	registerCopyOp(svc, roots, cfg)
-	registerSearchOp(svc, roots, cfg)
+	registerCopyOp(svc, roots, nil, cfg)
+	registerSearchOp(svc, roots, nil, cfg)
 	taskSrv := protocol.NewServer(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	guard := newTestGuard(t)
 
@@ -446,7 +446,7 @@ func buildSlowCopySvc(t *testing.T, root string, maxParallel int) (http.Handler,
 			}
 		},
 	})
-	registerSearchOp(svc, roots, cfg)
+	registerSearchOp(svc, roots, nil, cfg)
 	taskSrv := protocol.NewServer(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	guard := newTestGuard(t)
 

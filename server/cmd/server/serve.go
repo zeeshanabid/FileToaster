@@ -18,6 +18,7 @@ import (
 	"filetoaster/internal/config"
 	"filetoaster/internal/download"
 	"filetoaster/internal/fs"
+	"filetoaster/internal/fs/s3fs"
 	"filetoaster/internal/preview"
 	"filetoaster/internal/protocol"
 	"filetoaster/internal/service"
@@ -116,12 +117,17 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	})))
 	downloadCleanup := startDownloadCleanup(downloadCfg.registry, downloadStaleAfter, downloadSweepInterval)
 
-	// Image preview (tokenized): POST /api/preview confines the selected image
-	// file to the allowed roots, issues a fixed-length token, and returns it;
-	// GET /preview/{token} streams the image. Both are authenticated like the fs
-	// endpoints, and the streaming URL carries only the token, so no client path
-	// can reach it (traversal is impossible). Tokens are reusable within their TTL.
-	previewCfg := newPreviewConfig(func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }, preview.NewRegistry())
+	// File preview (tokenized): POST /api/preview confines the selected file
+	// (image, video, or text) to the allowed roots or an S3 root, issues a
+	// fixed-length token, and returns it; GET /preview/{token} streams the file
+	// with Range support. Both are authenticated like the fs endpoints, and the
+	// streaming URL carries only the token, so no client path can reach it
+	// (traversal is impossible). Tokens are reusable within their TTL.
+	previewCfg := newPreviewConfig(
+		func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) },
+		func() *s3fs.Roots { return fsCfg.S3 },
+		preview.NewRegistry(),
+	)
 	mux.Handle("POST /api/preview", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		servePreview(w, r, previewCfg)
 	})))
@@ -135,26 +141,30 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	// The task routes (copy, task snapshot/list, cancel, SSE progress) are all
 	// authenticated like the fs endpoints.
 	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
+	// s3roots exposes the configured S3-compatible roots to the task ops and
+	// the upload handlers; it is nil when no S3 roots are configured.
+	s3roots := func() *s3fs.Roots { return fsCfg.S3 }
 	// Generate a unique instance ID for this server run to ensure task IDs are
 	// globally unique across restarts (prevents cleared-task localStorage collision).
 	instanceID := time.Now().UTC().Format("20060102T150405.000000000Z")
 	logger.Info("server instance ID", "instance_id", instanceID)
 	taskService := service.NewService(cfg.MaxParallelTasks, logger, instanceID)
-	registerCopyOp(taskService, roots, cfg)
-	registerMoveOp(taskService, roots, cfg)
-	registerDeleteOp(taskService, roots)
-	registerCompressOp(taskService, roots, cfg)
-	registerDecompressOp(taskService, roots, cfg)
+	registerCopyOp(taskService, roots, s3roots, cfg)
+	registerMoveOp(taskService, roots, s3roots, cfg)
+	registerDeleteOp(taskService, roots, s3roots)
+	registerCompressOp(taskService, roots, s3roots, cfg)
+	registerDecompressOp(taskService, roots, s3roots, cfg)
 	registerTruncateOp(taskService, roots, cfg)
-	registerSearchOp(taskService, roots, cfg)
-	registerUploadOp(taskService, roots, cfg)
+	registerSearchOp(taskService, roots, s3roots, cfg)
+	registerUploadOp(taskService, roots, s3roots, cfg)
 	// In-memory upload session registry: chunks stage here (under tmp_dir) while
 	// a client uploads, then a tracked finalize op copies staging into the target.
 	sessions := upload.NewRegistry()
 	taskSrv := protocol.NewServer(taskService, logger,
 		protocol.WithUploadStaging(cfg.TMPDir, sessions, roots),
+		protocol.WithUploadS3Roots(s3roots),
 		protocol.WithUploadSizing(cfg.UploadChunkSizeBytes(), cfg.UploadMaxConcurrentChunks),
-		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions()),
+		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions(), PreviewVideoExtensions()),
 		protocol.WithTheme(cfg.Theme),
 		protocol.WithConfigFilePath(cfg.SourcePath),
 	)

@@ -91,6 +91,7 @@ func run() error {
 	logger.Info("configuration loaded",
 		"addr", cfg.Addr,
 		"allowed_paths", cfg.AllowedPaths,
+		"s3_roots", loggableS3Roots(cfg.S3CompatibleRoots),
 		"max_parallel_tasks", cfg.MaxParallelTasks,
 		"shutdown_timeout", cfg.ShutdownTimeout,
 		"gomaxprocs", cfg.GOMAXPROCS,
@@ -101,6 +102,38 @@ func run() error {
 	)
 
 	return startServer(cfg, guard, logger)
+}
+
+// s3RootLog is a credential-safe view of an S3CompatibleRoot for startup
+// logging: it exposes the routing fields (name, bucket, endpoint, region,
+// prefix) so the configured S3 roots are visible at a glance like the local
+// allowed_paths, while masking the access key and reporting only whether a
+// secret key is set. Secrets are never logged.
+type s3RootLog struct {
+	Name         string
+	Bucket       string
+	Endpoint     string
+	Region       string
+	Prefix       string
+	AccessKey    string
+	SecretKeySet bool
+}
+
+// loggableS3Roots maps resolved S3 roots to their credential-safe log view.
+func loggableS3Roots(roots []config.S3CompatibleRoot) []s3RootLog {
+	out := make([]s3RootLog, 0, len(roots))
+	for _, r := range roots {
+		out = append(out, s3RootLog{
+			Name:         r.Name,
+			Bucket:       r.Bucket,
+			Endpoint:     r.Endpoint,
+			Region:       r.Region,
+			Prefix:       r.Prefix,
+			AccessKey:    maskSecret(r.AccessKey),
+			SecretKeySet: strings.TrimSpace(r.SecretKey) != "",
+		})
+	}
+	return out
 }
 
 // resolveAdminHash returns the Argon2id hash to authenticate admins with,

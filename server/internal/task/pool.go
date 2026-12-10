@@ -112,7 +112,7 @@ func (p *Pool) Enqueue(typ string, meta json.RawMessage, run Runner) (*Task, boo
 		Meta:    meta,
 	}
 	p.store.Add(t)
-	p.hub.Publish(t)
+	p.hub.Publish(copyTask(t))
 
 	p.mu.Lock()
 	if p.shutdown.Load() {
@@ -120,7 +120,7 @@ func (p *Pool) Enqueue(typ string, meta json.RawMessage, run Runner) (*Task, boo
 		t.Status = StatusFailed
 		t.Error = ErrShuttingDown.Error()
 		p.store.Add(t)
-		p.hub.Publish(t)
+		p.hub.Publish(copyTask(t))
 		return t, false
 	}
 	p.queued = append(p.queued, job{id: id, typ: typ, meta: meta, run: run})
@@ -215,9 +215,8 @@ func (p *Pool) execute(j job) {
 		p.hub.PublishEvent(&Event{TaskID: j.id, Name: name, Data: data})
 	})
 
-	t := p.store.Get(j.id)
 	p.store.SetStatus(j.id, StatusRunning, "")
-	if t != nil {
+	if t := p.store.Get(j.id); t != nil {
 		p.hub.Publish(t)
 	}
 

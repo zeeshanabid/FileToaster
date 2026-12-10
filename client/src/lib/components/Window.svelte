@@ -64,8 +64,8 @@ import { clipboard,
   taskPanelOpen
 } from '$lib/store/tasks';
 import { previewConfigStore } from '$lib/store/preview';
-import { isArchiveFile } from '$lib/fs/archive';
-import { basename, isWithin } from '$lib/fs/paths';
+  import { isArchiveFile } from '$lib/fs/archive';
+  import { basename, isWithin, isS3Path, dirname } from '$lib/fs/paths';
 import FileIcon from './FileIcon.svelte';
 import ContextMenu from './ContextMenu.svelte';
 import InfoDialog from './InfoDialog.svelte';
@@ -88,6 +88,11 @@ import { formatSize, formatDate, getFileType } from '$lib/fs/format';
   // diverge. `winProp` only supplies the values set once at window creation.
   const selection = derived(windows, ($all) => $all.find((w) => w.id === winProp.id) ?? null);
   let win = $state<AppWindow | null>(null);
+  // Whether this window is rooted in an S3 bucket. S3 objects are immutable and
+  // have no Unix semantics, so the operations that depend on those (truncate,
+  // download, image/video/text preview, archive inspection) are hidden for S3
+  // windows; the server rejects them too, so this is the client half of the gate.
+  const isS3Window = $derived(isS3Path(winProp.rootPath));
   let stop: (() => void) | undefined;
   onMount(() => {
     tree.resetWindow(winProp.id);
@@ -194,12 +199,6 @@ import { formatSize, formatDate, getFileType } from '$lib/fs/format';
     resizing = false;
     resizingTree = false;
     removeMoveListeners();
-  }
-
-  // --- path helpers ---
-  function dirname(p: string): string {
-    const i = p.lastIndexOf('/');
-    return i <= 0 ? '/' : p.slice(0, i);
   }
 
   // --- data: main listing view state (derived from the store's `path`) ---
@@ -685,6 +684,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
   let archivePreviewError = $state<string | null>(null);
 
   async function openArchivePreview(path: string, name: string) {
+    if (isS3Window) return;
     archivePreviewLoading = true;
     archivePreviewError = null;
     archivePreviewInfo = {
@@ -1065,7 +1065,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     entries.filter((it) => selected.has(it.path)).map((it) => ({ path: it.path, name: it.name, type: it.type }))
   );
   const canTruncate = $derived(
-    truncateEntries.length > 0 && truncateEntries.every((e) => e.type === 'file')
+    !isS3Window && truncateEntries.length > 0 && truncateEntries.every((e) => e.type === 'file')
   );
 
   function startTruncate() {
@@ -1098,7 +1098,7 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     entries.filter((it) => selected.has(it.path)).map((it) => ({ path: it.path, name: it.name, type: it.type }))
   );
   const canDownload = $derived(
-    downloadEntries.length === 1 && downloadEntries[0].type === 'file'
+    !isS3Window && downloadEntries.length === 1 && downloadEntries[0].type === 'file'
   );
 
   async function confirmDownload() {
@@ -1127,7 +1127,8 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && isTextFile(previewEntries[0].name, previewConfig)
   );
 
-  // Open image/video preview window for the selected file
+  // Open image/video preview window for the selected file. Works for both
+  // local and S3 roots: the preview endpoint streams either via the token.
   async function openPreview(row?: Entry) {
     if (!win || !previewConfig) return;
     // If row is provided (from double-click), use it directly
@@ -1148,7 +1149,8 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     }));
   }
 
-  // Open text preview window for the selected text file
+  // Open text preview window for the selected text file. Works for both
+  // local and S3 roots; editing (saving) stays local-only.
   async function openTextPreview(row?: Entry) {
     if (!win || !previewConfig) return;
     const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
@@ -2634,6 +2636,7 @@ function headerLabel(key: SortKey): string {
     canSelectAll={entries.length > 0}
     canGoUp={!isAtRoot}
     searchActive={showSearchResults}
+    isS3={isS3Window}
     onClose={closeContextMenu}
     onAction={onContextAction}
   />

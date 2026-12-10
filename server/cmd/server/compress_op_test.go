@@ -36,7 +36,7 @@ func newCompressEndpoint(t *testing.T, root string) compressEndpoint {
 	fsCfg := newFSConfig(cfg)
 	roots := func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }
 	svc := service.NewService(cfg.MaxParallelTasks, slog.New(slog.NewTextHandler(io.Discard, nil)), "test-instance")
-	registerCompressOp(svc, roots, cfg)
+	registerCompressOp(svc, roots, nil, cfg)
 	taskSrv := protocol.NewServer(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	guard := newTestGuard(t)
 	return compressEndpoint{

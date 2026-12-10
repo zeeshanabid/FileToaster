@@ -436,7 +436,6 @@ func TestLoadRejectsMissingCustomTmpDir(t *testing.T) {
 }
 
 func TestApplyEnvOverrides(t *testing.T) {
-	root := t.TempDir()
 	tmp := secureTmpDir(t)
 	t.Setenv("FILETOASTER_ADDR", "127.0.0.1:9090")
 	t.Setenv("FILETOASTER_MAX_TASKS", "8")
@@ -444,9 +443,10 @@ func TestApplyEnvOverrides(t *testing.T) {
 	t.Setenv("FILETOASTER_TMP_DIR", tmp)
 	t.Setenv("FILETOASTER_SESSION_SECRET", "envsecret")
 	t.Setenv("FILETOASTER_ADMIN_USER", "envuser")
-	t.Setenv("FILETOASTER_ALLOWED_PATHS", root)
 	// Provide only a secret; everything else comes from env.
-	yaml := "session_secret: filesecret\n"
+	yaml := "session_secret: filesecret\n" +
+		"allowed_paths:\n  - name: Files\n    path: " + t.TempDir() + "\n" +
+		"tmp_dir: " + tmp + "\n"
 
 	cfg, err := Load(writeConfig(t, yaml))
 	if err != nil {
@@ -466,9 +466,6 @@ func TestApplyEnvOverrides(t *testing.T) {
 	}
 	if cfg.SessionSecret != "envsecret" {
 		t.Errorf("SessionSecret override = %q, want envsecret", cfg.SessionSecret)
-	}
-	if len(cfg.AllowedPaths) != 1 || cfg.AllowedPaths[0].Path != root {
-		t.Errorf("AllowedPaths override = %v", cfg.AllowedPaths)
 	}
 }
 

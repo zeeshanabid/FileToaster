@@ -75,8 +75,13 @@ type Session struct {
 	// session is created).
 	ID string
 	// Dest is the confined, absolute destination folder the finalized upload is
-	// copied into.
+	// copied into. For an S3 destination it holds the server-internal virtual
+	// identifier (/s3/{root}/{key}); DestType/DestRoot say which.
 	Dest string
+	// DestType is the storage kind of Dest: "local" (default) or "s3".
+	DestType string
+	// DestRoot is the S3 root name when DestType is "s3".
+	DestRoot string
 	// Staging is the dir under tmp_dir holding the staged files.
 	Staging string
 	// ChunkSize is the chunk size in bytes the client sliced with.
