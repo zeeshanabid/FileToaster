@@ -50,8 +50,8 @@ let {
   canGoUp?: boolean;
   searchActive?: boolean;
   // Whether the menu belongs to an S3-rooted window. Operations that depend on
-  // local-filesystem semantics (truncate, download, image/video/text preview,
-  // archive inspection) are disabled; compress/extract still work on S3.
+  // local-filesystem semantics (truncate, download, archive inspection) are
+  // disabled; compress/extract and image/video/text preview still work on S3.
   isS3?: boolean;
   onClose: () => void;
   onAction: (action: string) => void;
@@ -147,13 +147,14 @@ const canUpload = $derived(kind === 'empty' || kind === 'folder');
 const canPasteHere = $derived(canPaste && (kind === 'empty' || kind === 'folder'));
 const canOpen = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
 const canOpenInNewWindow = $derived(kind === 'folder' && selection.length === 1 && selection[0]?.type === 'dir');
-// Image/video/text preview and archive inspection read local files; they are
-// disabled for S3 windows (the server rejects them there).
+// Image/video/text preview reads the file through the preview endpoint, which
+// streams both local and S3 objects, so these stay enabled for S3 windows.
+// Archive inspection reads the whole archive and stays local-only.
 const canOpenImage = $derived(
-  single !== null && single.type === 'file' && !isS3 && !!previewConfig && isImageFile(single.name, previewConfig)
+  single !== null && single.type === 'file' && !!previewConfig && isImageFile(single.name, previewConfig)
 );
 const canOpenVideo = $derived(
-  single !== null && single.type === 'file' && !isS3 && !!previewConfig && isVideoFile(single.name, previewConfig)
+  single !== null && single.type === 'file' && !!previewConfig && isVideoFile(single.name, previewConfig)
 );
 const canGoUpHere = $derived(kind === 'empty' && canGoUp);
 const canTruncate = $derived(
@@ -162,11 +163,14 @@ const canTruncate = $derived(
 // "Open containing directory" is only meaningful for a search result, where
 // the shown item lives in a folder other than the one the window has open.
 const canOpenContainingDir = $derived(kind !== 'empty' && searchActive && selection.length > 0);
-// Open text preview is enabled for a single selected text file
+// Open text preview is enabled for a single selected text file (local or S3;
+// saving stays disabled for S3 in the text preview window itself)
 const canPreviewText = $derived(
-  single !== null && single.type === 'file' && !isS3 && !!previewConfig && isTextFile(single.name, previewConfig)
+  single !== null && single.type === 'file' && !!previewConfig && isTextFile(single.name, previewConfig)
 );
-// Open archive is enabled for a single selected archive file (zip/tar/tar.gz)
+// Open archive is enabled for a single selected local archive file
+// (zip/tar/tar.gz). Archive inspection requires reading the whole archive,
+// which is not supported for S3 objects, so it stays disabled there.
 const canOpenArchive = $derived(
   single !== null && single.type === 'file' && !isS3 && isArchiveFile(single.name)
 );

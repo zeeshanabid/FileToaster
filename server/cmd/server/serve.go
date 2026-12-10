@@ -117,12 +117,17 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	})))
 	downloadCleanup := startDownloadCleanup(downloadCfg.registry, downloadStaleAfter, downloadSweepInterval)
 
-	// Image preview (tokenized): POST /api/preview confines the selected image
-	// file to the allowed roots, issues a fixed-length token, and returns it;
-	// GET /preview/{token} streams the image. Both are authenticated like the fs
-	// endpoints, and the streaming URL carries only the token, so no client path
-	// can reach it (traversal is impossible). Tokens are reusable within their TTL.
-	previewCfg := newPreviewConfig(func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) }, preview.NewRegistry())
+	// File preview (tokenized): POST /api/preview confines the selected file
+	// (image, video, or text) to the allowed roots or an S3 root, issues a
+	// fixed-length token, and returns it; GET /preview/{token} streams the file
+	// with Range support. Both are authenticated like the fs endpoints, and the
+	// streaming URL carries only the token, so no client path can reach it
+	// (traversal is impossible). Tokens are reusable within their TTL.
+	previewCfg := newPreviewConfig(
+		func() *fs.Roots { return fs.NewRoots(pathsOf(fsCfg)...) },
+		func() *s3fs.Roots { return fsCfg.S3 },
+		preview.NewRegistry(),
+	)
 	mux.Handle("POST /api/preview", guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		servePreview(w, r, previewCfg)
 	})))
@@ -159,7 +164,7 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 		protocol.WithUploadStaging(cfg.TMPDir, sessions, roots),
 		protocol.WithUploadS3Roots(s3roots),
 		protocol.WithUploadSizing(cfg.UploadChunkSizeBytes(), cfg.UploadMaxConcurrentChunks),
-		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions()),
+		protocol.WithPreviewExtensions(PreviewTextExtensions(), PreviewImageExtensions(), PreviewVideoExtensions()),
 		protocol.WithTheme(cfg.Theme),
 		protocol.WithConfigFilePath(cfg.SourcePath),
 	)

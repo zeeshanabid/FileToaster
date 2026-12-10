@@ -80,7 +80,7 @@ func (p PathRef) Valid() bool {
 	return strings.TrimSpace(p.Path) != ""
 }
 // Virtual builds the server-internal S3 identifier for the reference:
-// /s3/{root}/{key}. The identifier exists only inside the server; client
+// /__s3__/{root}/{key}. The identifier exists only inside the server; client
 // payloads always carry typed references, never this form.
 func (p PathRef) Virtual() string {
 	key := strings.Trim(strings.TrimSpace(p.Path), "/")

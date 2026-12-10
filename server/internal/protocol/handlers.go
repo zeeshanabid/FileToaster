@@ -83,6 +83,7 @@ type uploadDeps struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
+	previewVideoExts []string
 	s3roots          func() *s3fs.Roots
 }
 
@@ -96,6 +97,7 @@ type ServerOptions struct {
 	maxConcurrent    int
 	previewTextExts  []string
 	previewImageExts []string
+	previewVideoExts []string
 	theme            string
 	configFilePath   string
 }
@@ -123,10 +125,11 @@ func WithUploadS3Roots(roots func() *s3fs.Roots) ServerOption {
 }
 
 // WithPreviewExtensions sets the previewable file extensions advertised via ServeConfig.
-func WithPreviewExtensions(textExts, imageExts []string) ServerOption {
+func WithPreviewExtensions(textExts, imageExts, videoExts []string) ServerOption {
 	return func(o *ServerOptions) {
 		o.previewTextExts = textExts
 		o.previewImageExts = imageExts
+		o.previewVideoExts = videoExts
 	}
 }
 
@@ -177,6 +180,7 @@ func NewServer(svc *service.Service, logger *slog.Logger, opts ...ServerOption) 
 			maxConcurrent:    o.maxConcurrent,
 			previewTextExts:  o.previewTextExts,
 			previewImageExts: o.previewImageExts,
+			previewVideoExts: o.previewVideoExts,
 			s3roots:          o.s3roots,
 		},
 		configFilePath: o.configFilePath,
@@ -774,6 +778,7 @@ type serverConfigResponse struct {
 	MaxConcurrentChunks    int      `json:"maxConcurrentChunkUploads"`
 	PreviewTextExtensions  []string `json:"previewTextExtensions,omitempty"`
 	PreviewImageExtensions []string `json:"previewImageExtensions,omitempty"`
+	PreviewVideoExtensions []string `json:"previewVideoExtensions,omitempty"`
 	Theme                  string   `json:"theme"`
 }
 
@@ -796,6 +801,7 @@ func (s *Server) ServeConfig(w http.ResponseWriter, r *http.Request) {
 		MaxConcurrentChunks:    maxConcurrent,
 		PreviewTextExtensions:  s.up.previewTextExts,
 		PreviewImageExtensions: s.up.previewImageExts,
+		PreviewVideoExtensions: s.up.previewVideoExts,
 		Theme:                  theme,
 	})
 }

@@ -1127,9 +1127,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     previewEntries.length === 1 && previewEntries[0].type === 'file' && previewConfig && isTextFile(previewEntries[0].name, previewConfig)
   );
 
-  // Open image/video preview window for the selected file
+  // Open image/video preview window for the selected file. Works for both
+  // local and S3 roots: the preview endpoint streams either via the token.
   async function openPreview(row?: Entry) {
-    if (isS3Window) return;
     if (!win || !previewConfig) return;
     // If row is provided (from double-click), use it directly
     // Otherwise fall back to selected item (from context menu, Enter key, etc.)
@@ -1149,9 +1149,9 @@ const SORT_KEYS: SortKey[] = ['name', 'type', 'size', 'created', 'updated'];
     }));
   }
 
-  // Open text preview window for the selected text file
+  // Open text preview window for the selected text file. Works for both
+  // local and S3 roots; editing (saving) stays local-only.
   async function openTextPreview(row?: Entry) {
-    if (isS3Window) return;
     if (!win || !previewConfig) return;
     const targetRow = row ?? (previewEntries.length === 1 ? previewEntries[0] : null);
     if (!targetRow || targetRow.type !== 'file' || !isTextFile(targetRow.name, previewConfig)) return;

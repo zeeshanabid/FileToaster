@@ -17,8 +17,9 @@ import (
 var ErrOutsideRoots = errors.New("path is outside the s3 roots")
 
 // VirtualPrefix is the path prefix that marks a virtual path as belonging to
-// an S3 root: /s3/{root-name}/{object-key}.
-const VirtualPrefix = "/s3/"
+// an S3 root: /__s3__/{root-name}/{object-key}. Uses a double-underscore prefix
+// to avoid collision with local filesystem paths that might start with /s3/.
+const VirtualPrefix = "/__s3__/"
 
 // S3API is the subset of the AWS S3 client used by this package. Keeping it
 // narrow lets the operations be unit-tested against a fake without a live

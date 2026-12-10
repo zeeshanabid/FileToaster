@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,21 @@ func (f *apiFakeS3) GetObject(_ context.Context, params *s3.GetObjectInput, _ ..
 	data, ok := f.objects[aws.ToString(params.Key)]
 	if !ok {
 		return nil, &s3types.NotFound{Message: aws.String("not found")}
+	}
+	// Honor a single byte range like the real service: slice the object and
+	// report the range metadata. An unsatisfiable range is an error (the real
+	// service answers 416 InvalidRange); the handler pre-validates ranges, so
+	// this branch only guards against misuse.
+	if rng, unsatisfiable := parseByteRange(aws.ToString(params.Range), int64(len(data))); rng != nil || unsatisfiable {
+		if unsatisfiable {
+			return nil, errors.New("InvalidRange: range not satisfiable")
+		}
+		out := &s3.GetObjectOutput{
+			Body:          io.NopCloser(bytes.NewReader(data[rng.start : rng.end+1])),
+			ContentLength: aws.Int64(rng.end - rng.start + 1),
+			ContentRange:  aws.String(fmt.Sprintf("bytes %d-%d/%d", rng.start, rng.end, len(data))),
+		}
+		return out, nil
 	}
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(data))}, nil
 }
@@ -203,7 +219,7 @@ func TestServeFsListS3Typed(t *testing.T) {
 			t.Errorf("entry %q not typed: %+v", e.Name, e)
 		}
 		got[e.Name] = e.Type
-		if strings.HasPrefix(e.Path, "/s3/") {
+		if strings.HasPrefix(e.Path, "/__s3__/") {
 			t.Errorf("entry path leaks virtual identifier: %q", e.Path)
 		}
 	}

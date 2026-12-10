@@ -40,21 +40,21 @@ func TestUnmarshalObjectDefaultsToLocal(t *testing.T) {
 
 func TestVirtual(t *testing.T) {
 	p := PathRef{Type: TypeS3, Root: "b", Path: "dir/file.txt"}
-	if got := p.Virtual(); got != "/s3/b/dir/file.txt" {
+	if got := p.Virtual(); got != "/__s3__/b/dir/file.txt" {
 		t.Errorf("Virtual = %q", got)
 	}
 	root := PathRef{Type: TypeS3, Root: "b", Path: ""}
-	if got := root.Virtual(); got != "/s3/b" {
+	if got := root.Virtual(); got != "/__s3__/b" {
 		t.Errorf("root Virtual = %q", got)
 	}
 }
 
 func TestSplitVirtual(t *testing.T) {
-	root, rel, ok := SplitVirtual("/s3/b/dir/file.txt")
+	root, rel, ok := SplitVirtual("/__s3__/b/dir/file.txt")
 	if !ok || root != "b" || rel != "dir/file.txt" {
 		t.Errorf("SplitVirtual = (%q, %q, %v)", root, rel, ok)
 	}
-	root, rel, ok = SplitVirtual("/s3/b")
+	root, rel, ok = SplitVirtual("/__s3__/b")
 	if !ok || root != "b" || rel != "" {
 		t.Errorf("SplitVirtual(root) = (%q, %q, %v)", root, rel, ok)
 	}

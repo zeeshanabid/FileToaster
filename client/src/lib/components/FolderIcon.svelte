@@ -56,8 +56,11 @@
     padding: 1px 5px;
     border-radius: 8px;
     background: var(--surface);
-    border: 1px solid var(--border);
-    color: var(--accent);
+    border: 1px solid var(--border-strong);
+    /* --accent-text is the theme's accent colour chosen for text drawn on the
+       surface (brighter maroon in the dark themes), so the badge keeps a
+       readable contrast on every theme. */
+    color: var(--accent-text);
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.04em;

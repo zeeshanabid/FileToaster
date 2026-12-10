@@ -6,26 +6,26 @@ describe('toPathRef', () => {
     expect(toPathRef('/data/documents')).toEqual({ type: 'local', path: '/data/documents' });
   });
   it('converts an S3 virtual path to an s3 reference', () => {
-    expect(toPathRef('/s3/mybucket/dir/a.txt')).toEqual({
+    expect(toPathRef('/__s3__/mybucket/dir/a.txt')).toEqual({
       type: 's3',
       root: 'mybucket',
       path: 'dir/a.txt'
     });
   });
   it('converts the S3 root itself to an empty key', () => {
-    expect(toPathRef('/s3/mybucket')).toEqual({ type: 's3', root: 'mybucket', path: '' });
+    expect(toPathRef('/__s3__/mybucket')).toEqual({ type: 's3', root: 'mybucket', path: '' });
   });
   it('throws on an S3 path with traversal', () => {
-    expect(() => toPathRef('/s3/mybucket/../secret')).toThrow(/invalid s3 path/);
+    expect(() => toPathRef('/__s3__/mybucket/../secret')).toThrow(/invalid s3 path/);
   });
   it('throws on an S3 path with no root', () => {
-    expect(() => toPathRef('/s3/')).toThrow(/invalid s3 path/);
+    expect(() => toPathRef('/__s3__/')).toThrow(/invalid s3 path/);
   });
 });
 
 describe('toPathRefs', () => {
   it('converts each path, preserving order', () => {
-    expect(toPathRefs(['/data/a', '/s3/b/c'])).toEqual([
+    expect(toPathRefs(['/data/a', '/__s3__/b/c'])).toEqual([
       { type: 'local', path: '/data/a' },
       { type: 's3', root: 'b', path: 'c' }
     ]);
@@ -37,16 +37,16 @@ describe('toPathRefs', () => {
 
 describe('virtualPath', () => {
   it('rebuilds a nested virtual path', () => {
-    expect(virtualPath('mybucket', 'dir/a.txt')).toBe('/s3/mybucket/dir/a.txt');
+    expect(virtualPath('mybucket', 'dir/a.txt')).toBe('/__s3__/mybucket/dir/a.txt');
   });
   it('rebuilds the root for an empty key', () => {
-    expect(virtualPath('mybucket', '')).toBe('/s3/mybucket');
+    expect(virtualPath('mybucket', '')).toBe('/__s3__/mybucket');
   });
   it('trims stray leading/trailing slashes from the key', () => {
-    expect(virtualPath('mybucket', '/dir/')).toBe('/s3/mybucket/dir');
+    expect(virtualPath('mybucket', '/dir/')).toBe('/__s3__/mybucket/dir');
   });
   it('round-trips with toPathRef', () => {
-    const ref = toPathRef('/s3/mybucket/dir/a.txt');
-    expect(virtualPath(ref.root!, ref.path)).toBe('/s3/mybucket/dir/a.txt');
+    const ref = toPathRef('/__s3__/mybucket/dir/a.txt');
+    expect(virtualPath(ref.root!, ref.path)).toBe('/__s3__/mybucket/dir/a.txt');
   });
 });

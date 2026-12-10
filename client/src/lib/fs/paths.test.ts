@@ -13,8 +13,8 @@ import {
 
 describe('isS3Path', () => {
   it('detects the /s3/ prefix', () => {
-    expect(isS3Path('/s3/mybucket')).toBe(true);
-    expect(isS3Path('/s3/mybucket/dir/a.txt')).toBe(true);
+    expect(isS3Path('/__s3__/mybucket')).toBe(true);
+    expect(isS3Path('/__s3__/mybucket/dir/a.txt')).toBe(true);
   });
   it('rejects local and near-miss paths', () => {
     expect(isS3Path('/data/documents')).toBe(false);
@@ -27,10 +27,10 @@ describe('isS3Path', () => {
 
 describe('parseS3Path', () => {
   it('splits a root into name and empty key', () => {
-    expect(parseS3Path('/s3/mybucket')).toEqual({ root: 'mybucket', key: '' });
+    expect(parseS3Path('/__s3__/mybucket')).toEqual({ root: 'mybucket', key: '' });
   });
   it('splits a nested key', () => {
-    expect(parseS3Path('/s3/mybucket/dir/sub/a.txt')).toEqual({
+    expect(parseS3Path('/__s3__/mybucket/dir/sub/a.txt')).toEqual({
       root: 'mybucket',
       key: 'dir/sub/a.txt'
     });
@@ -40,36 +40,36 @@ describe('parseS3Path', () => {
     expect(parseS3Path('/s3')).toBeNull();
   });
   it('returns null when no root name is present', () => {
-    expect(parseS3Path('/s3/')).toBeNull();
+    expect(parseS3Path('/__s3__/')).toBeNull();
     expect(parseS3Path('/s3')).toBeNull();
   });
   it('rejects traversal in the key', () => {
-    expect(parseS3Path('/s3/mybucket/../secret')).toBeNull();
-    expect(parseS3Path('/s3/mybucket/dir/../../x')).toBeNull();
+    expect(parseS3Path('/__s3__/mybucket/../secret')).toBeNull();
+    expect(parseS3Path('/__s3__/mybucket/dir/../../x')).toBeNull();
   });
   it('rejects a traversal root name', () => {
-    expect(parseS3Path('/s3/../x')).toBeNull();
+    expect(parseS3Path('/__s3__/../x')).toBeNull();
   });
 });
 
 describe('joinS3Path', () => {
   it('joins a child without doubling the separator', () => {
-    expect(joinS3Path('/s3/mybucket/dir', 'a.txt')).toBe('/s3/mybucket/dir/a.txt');
-    expect(joinS3Path('/s3/mybucket/dir/', 'a.txt')).toBe('/s3/mybucket/dir/a.txt');
+    expect(joinS3Path('/__s3__/mybucket/dir', 'a.txt')).toBe('/__s3__/mybucket/dir/a.txt');
+    expect(joinS3Path('/__s3__/mybucket/dir/', 'a.txt')).toBe('/__s3__/mybucket/dir/a.txt');
   });
   it('rejects a traversal name and leaves the directory unchanged', () => {
-    expect(joinS3Path('/s3/mybucket/dir', '../x')).toBe('/s3/mybucket/dir');
-    expect(joinS3Path('/s3/mybucket/dir', 'a/../../b')).toBe('/s3/mybucket/dir');
+    expect(joinS3Path('/__s3__/mybucket/dir', '../x')).toBe('/__s3__/mybucket/dir');
+    expect(joinS3Path('/__s3__/mybucket/dir', 'a/../../b')).toBe('/__s3__/mybucket/dir');
   });
 });
 
 describe('dirname (S3-aware)', () => {
   it('returns the enclosing directory for a nested key', () => {
-    expect(dirname('/s3/mybucket/dir/a.txt')).toBe('/s3/mybucket/dir');
-    expect(dirname('/s3/mybucket/a.txt')).toBe('/s3/mybucket');
+    expect(dirname('/__s3__/mybucket/dir/a.txt')).toBe('/__s3__/mybucket/dir');
+    expect(dirname('/__s3__/mybucket/a.txt')).toBe('/__s3__/mybucket');
   });
   it('clamps at the root instead of escaping to /s3', () => {
-    expect(dirname('/s3/mybucket')).toBe('/s3/mybucket');
+    expect(dirname('/__s3__/mybucket')).toBe('/__s3__/mybucket');
   });
   it('keeps local behavior for absolute paths', () => {
     expect(dirname('/data/documents')).toBe('/data');
@@ -79,29 +79,29 @@ describe('dirname (S3-aware)', () => {
 
 describe('basename (S3-aware)', () => {
   it('returns the final segment of an S3 path', () => {
-    expect(basename('/s3/mybucket/dir/a.txt')).toBe('a.txt');
-    expect(basename('/s3/mybucket/dir')).toBe('dir');
+    expect(basename('/__s3__/mybucket/dir/a.txt')).toBe('a.txt');
+    expect(basename('/__s3__/mybucket/dir')).toBe('dir');
   });
 });
 
 describe('containment helpers with S3 paths', () => {
   it('isWithin matches nested S3 paths', () => {
-    expect(isWithin('/s3/mybucket/dir/a.txt', '/s3/mybucket')).toBe(true);
-    expect(isWithin('/s3/mybucket', '/s3/mybucket')).toBe(true);
-    expect(isWithin('/s3/other/a.txt', '/s3/mybucket')).toBe(false);
+    expect(isWithin('/__s3__/mybucket/dir/a.txt', '/__s3__/mybucket')).toBe(true);
+    expect(isWithin('/__s3__/mybucket', '/__s3__/mybucket')).toBe(true);
+    expect(isWithin('/__s3__/other/a.txt', '/__s3__/mybucket')).toBe(false);
   });
   it('relativeUnder strips the root prefix', () => {
-    expect(relativeUnder('/s3/mybucket/dir/a.txt', '/s3/mybucket')).toBe('dir/a.txt');
-    expect(relativeUnder('/s3/mybucket', '/s3/mybucket')).toBe('');
-    expect(relativeUnder('/s3/other', '/s3/mybucket')).toBeNull();
+    expect(relativeUnder('/__s3__/mybucket/dir/a.txt', '/__s3__/mybucket')).toBe('dir/a.txt');
+    expect(relativeUnder('/__s3__/mybucket', '/__s3__/mybucket')).toBe('');
+    expect(relativeUnder('/__s3__/other', '/__s3__/mybucket')).toBeNull();
   });
   it('joinPath works on S3 directories', () => {
-    expect(joinPath('/s3/mybucket/dir', 'a.txt')).toBe('/s3/mybucket/dir/a.txt');
+    expect(joinPath('/__s3__/mybucket/dir', 'a.txt')).toBe('/__s3__/mybucket/dir/a.txt');
   });
 });
 
 describe('S3_PREFIX', () => {
   it('is the canonical virtual prefix', () => {
-    expect(S3_PREFIX).toBe('/s3/');
+    expect(S3_PREFIX).toBe('/__s3__/');
   });
 });

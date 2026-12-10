@@ -230,7 +230,7 @@ func testRoots(t *testing.T, name, prefix string, fake *fakeS3) *Roots {
 
 func TestResolveBasic(t *testing.T) {
 	roots := testRoots(t, "bucket", "prod", newFakeS3())
-	root, key, err := roots.Resolve("/s3/bucket/docs/a.txt")
+	root, key, err := roots.Resolve("/__s3__/bucket/docs/a.txt")
 	if err != nil {
 		t.Fatalf("Resolve = %v", err)
 	}
@@ -241,7 +241,7 @@ func TestResolveBasic(t *testing.T) {
 
 func TestResolveRootItself(t *testing.T) {
 	roots := testRoots(t, "bucket", "prod", newFakeS3())
-	_, key, err := roots.Resolve("/s3/bucket")
+	_, key, err := roots.Resolve("/__s3__/bucket")
 	if err != nil {
 		t.Fatalf("Resolve = %v", err)
 	}
@@ -252,7 +252,7 @@ func TestResolveRootItself(t *testing.T) {
 
 func TestResolveRootItselfEmptyPrefix(t *testing.T) {
 	roots := testRoots(t, "bucket", "", newFakeS3())
-	_, key, err := roots.Resolve("/s3/bucket")
+	_, key, err := roots.Resolve("/__s3__/bucket")
 	if err != nil {
 		t.Fatalf("Resolve = %v", err)
 	}
@@ -263,7 +263,7 @@ func TestResolveRootItselfEmptyPrefix(t *testing.T) {
 
 func TestResolveEmptyPrefix(t *testing.T) {
 	roots := testRoots(t, "bucket", "", newFakeS3())
-	_, key, err := roots.Resolve("/s3/bucket/a/b.txt")
+	_, key, err := roots.Resolve("/__s3__/bucket/a/b.txt")
 	if err != nil {
 		t.Fatalf("Resolve = %v", err)
 	}
@@ -276,17 +276,17 @@ func TestResolveRejects(t *testing.T) {
 	roots := testRoots(t, "bucket", "prod", newFakeS3())
 	cases := []string{
 		"/local/path",          // not an S3 virtual path
-		"/s3/unknown/x",        // unknown root
-		"/s3/bucket/../secret", // traversal
-		"/s3/bucket/a/../../b", // traversal mid-path
-		"/s3/bucket/..",        // trailing traversal
-		"/s3/bucket//x",        // handled below (cleaned, but check anyway)
+		"/__s3__/unknown/x",        // unknown root
+		"/__s3__/bucket/../secret", // traversal
+		"/__s3__/bucket/a/../../b", // traversal mid-path
+		"/__s3__/bucket/..",        // trailing traversal
+		"/__s3__/bucket//x",        // handled below (cleaned, but check anyway)
 	}
 	for _, p := range cases {
 		if _, _, err := roots.Resolve(p); err == nil {
 			// Empty double-slash cleans to a valid key; only assert error
 			// for the traversal and prefix cases.
-			if p != "/s3/bucket//x" {
+			if p != "/__s3__/bucket//x" {
 				t.Errorf("Resolve(%q) = nil, want error", p)
 			}
 		}
@@ -319,10 +319,10 @@ func TestContained(t *testing.T) {
 func TestVirtualPathRoundTrip(t *testing.T) {
 	root := &Root{Name: "b", Bucket: "bucket", Prefix: "prod"}
 	vp := root.VirtualPath("prod/docs/a.txt")
-	if vp != "/s3/b/docs/a.txt" {
+	if vp != "/__s3__/b/docs/a.txt" {
 		t.Errorf("VirtualPath = %q", vp)
 	}
-	if root.VirtualPath("prod") != "/s3/b" {
+	if root.VirtualPath("prod") != "/__s3__/b" {
 		t.Errorf("VirtualPath(prefix) = %q, want /s3/b", root.VirtualPath("prod"))
 	}
 }
@@ -384,7 +384,7 @@ func TestList(t *testing.T) {
 	fake.put("outside/x.txt", 5)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	entries, err := List(context.Background(), roots, "/s3/bucket")
+	entries, err := List(context.Background(), roots, "/__s3__/bucket")
 	if err != nil {
 		t.Fatalf("List = %v", err)
 	}
@@ -414,7 +414,7 @@ func TestListNested(t *testing.T) {
 	fake.put("prod/sub/deep/e.txt", 40)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	entries, err := List(context.Background(), roots, "/s3/bucket/sub")
+	entries, err := List(context.Background(), roots, "/__s3__/bucket/sub")
 	if err != nil {
 		t.Fatalf("List = %v", err)
 	}
@@ -435,14 +435,14 @@ func TestInfoFile(t *testing.T) {
 	fake.put("prod/a.txt", 123)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	info, err := Info(context.Background(), roots, "/s3/bucket/a.txt")
+	info, err := Info(context.Background(), roots, "/__s3__/bucket/a.txt")
 	if err != nil {
 		t.Fatalf("Info = %v", err)
 	}
 	if info.Type != "file" || info.Size != 123 || info.FileCount != 1 {
 		t.Errorf("info = %+v", info)
 	}
-	if info.Path != "/s3/bucket/a.txt" {
+	if info.Path != "/__s3__/bucket/a.txt" {
 		t.Errorf("Path = %q", info.Path)
 	}
 }
@@ -455,7 +455,7 @@ func TestInfoDir(t *testing.T) {
 	fake.put("prod/sub/", 0) // marker, not counted
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	info, err := Info(context.Background(), roots, "/s3/bucket/sub")
+	info, err := Info(context.Background(), roots, "/__s3__/bucket/sub")
 	if err != nil {
 		t.Fatalf("Info = %v", err)
 	}
@@ -478,7 +478,7 @@ func TestInfoRoot(t *testing.T) {
 	fake.put("prod/a.txt", 10)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	info, err := Info(context.Background(), roots, "/s3/bucket")
+	info, err := Info(context.Background(), roots, "/__s3__/bucket")
 	if err != nil {
 		t.Fatalf("Info = %v", err)
 	}
@@ -489,7 +489,7 @@ func TestInfoRoot(t *testing.T) {
 
 func TestInfoNotFound(t *testing.T) {
 	roots := testRoots(t, "bucket", "prod", newFakeS3())
-	_, err := Info(context.Background(), roots, "/s3/bucket/nope")
+	_, err := Info(context.Background(), roots, "/__s3__/bucket/nope")
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("Info = %v, want ErrNotFound", err)
 	}
@@ -499,7 +499,7 @@ func TestMkdir(t *testing.T) {
 	fake := newFakeS3()
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	if err := Mkdir(context.Background(), roots, "/s3/bucket", "newdir"); err != nil {
+	if err := Mkdir(context.Background(), roots, "/__s3__/bucket", "newdir"); err != nil {
 		t.Fatalf("Mkdir = %v", err)
 	}
 	if _, ok := fake.objects["prod/newdir/"]; !ok {
@@ -512,7 +512,7 @@ func TestMkdirNested(t *testing.T) {
 	fake.put("prod/docs/a.txt", 1)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	if err := Mkdir(context.Background(), roots, "/s3/bucket/docs", "sub"); err != nil {
+	if err := Mkdir(context.Background(), roots, "/__s3__/bucket/docs", "sub"); err != nil {
 		t.Fatalf("Mkdir = %v", err)
 	}
 	if _, ok := fake.objects["prod/docs/sub/"]; !ok {
@@ -525,7 +525,7 @@ func TestMkdirExists(t *testing.T) {
 	fake.put("prod/newdir/", 0)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	err := Mkdir(context.Background(), roots, "/s3/bucket", "newdir")
+	err := Mkdir(context.Background(), roots, "/__s3__/bucket", "newdir")
 	if !errors.Is(err, ErrExists) {
 		t.Errorf("Mkdir = %v, want ErrExists", err)
 	}
@@ -536,7 +536,7 @@ func TestMkdirExistsWithChildren(t *testing.T) {
 	fake.put("prod/newdir/a.txt", 1)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	err := Mkdir(context.Background(), roots, "/s3/bucket", "newdir")
+	err := Mkdir(context.Background(), roots, "/__s3__/bucket", "newdir")
 	if !errors.Is(err, ErrExists) {
 		t.Errorf("Mkdir = %v, want ErrExists (children exist)", err)
 	}
@@ -545,7 +545,7 @@ func TestMkdirExistsWithChildren(t *testing.T) {
 func TestMkdirInvalidNames(t *testing.T) {
 	roots := testRoots(t, "bucket", "prod", newFakeS3())
 	for _, name := range []string{"", "  ", ".", "..", "a/b", `a\b`} {
-		err := Mkdir(context.Background(), roots, "/s3/bucket", name)
+		err := Mkdir(context.Background(), roots, "/__s3__/bucket", name)
 		if err == nil {
 			t.Errorf("Mkdir(%q) = nil, want error", name)
 		}
@@ -557,7 +557,7 @@ func TestRename(t *testing.T) {
 	fake.put("prod/a.txt", 10)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	if err := Rename(context.Background(), roots, "b.txt", []string{"/s3/bucket/a.txt"}); err != nil {
+	if err := Rename(context.Background(), roots, "b.txt", []string{"/__s3__/bucket/a.txt"}); err != nil {
 		t.Fatalf("Rename = %v", err)
 	}
 	if _, ok := fake.objects["prod/a.txt"]; ok {
@@ -574,7 +574,7 @@ func TestRenameBatchSuffix(t *testing.T) {
 	fake.put("prod/b.txt", 2)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	err := Rename(context.Background(), roots, "x", []string{"/s3/bucket/a.txt", "/s3/bucket/b.txt"})
+	err := Rename(context.Background(), roots, "x", []string{"/__s3__/bucket/a.txt", "/__s3__/bucket/b.txt"})
 	if err != nil {
 		t.Fatalf("Rename = %v", err)
 	}
@@ -592,7 +592,7 @@ func TestRenameConflict(t *testing.T) {
 	fake.put("prod/b.txt", 2)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	err := Rename(context.Background(), roots, "b.txt", []string{"/s3/bucket/a.txt"})
+	err := Rename(context.Background(), roots, "b.txt", []string{"/__s3__/bucket/a.txt"})
 	if !errors.Is(err, RenameExists) {
 		t.Errorf("Rename = %v, want RenameExists", err)
 	}
@@ -607,7 +607,7 @@ func TestRenameNoopSameName(t *testing.T) {
 	fake.put("prod/a.txt", 1)
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	if err := Rename(context.Background(), roots, "a.txt", []string{"/s3/bucket/a.txt"}); err != nil {
+	if err := Rename(context.Background(), roots, "a.txt", []string{"/__s3__/bucket/a.txt"}); err != nil {
 		t.Fatalf("Rename = %v, want nil for same-name rename", err)
 	}
 	if _, ok := fake.objects["prod/a.txt"]; !ok {
@@ -622,7 +622,7 @@ func TestRenameRollbackOnCopyFailure(t *testing.T) {
 	fake.failCopy = errors.New("boom")
 	roots := testRoots(t, "bucket", "prod", fake)
 
-	err := Rename(context.Background(), roots, "c.txt", []string{"/s3/bucket/a.txt", "/s3/bucket/b.txt"})
+	err := Rename(context.Background(), roots, "c.txt", []string{"/__s3__/bucket/a.txt", "/__s3__/bucket/b.txt"})
 	if err == nil {
 		t.Fatal("Rename = nil, want copy failure")
 	}

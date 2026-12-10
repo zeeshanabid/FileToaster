@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { render, screen, waitFor, cleanup } from '@testing-library/svelte';
 import { windows } from '$lib/store/windows';
 import { setPreviewConfig } from '$lib/store/preview';
 import TextPreviewWindow from '$lib/components/TextPreviewWindow.svelte';
@@ -50,6 +50,7 @@ describe('TextPreviewWindow', () => {
   });
 
   afterEach(() => {
+    cleanup();
     windows.set([]);
   });
 
@@ -148,7 +149,36 @@ describe('TextPreviewWindow', () => {
     expect(dialog).toBeInTheDocument();
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    
+
     expect(mockPreviewFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the edit button for local files', async () => {
+    const mockWin = createMockWin({ name: 'test.txt', previewPath: '/root/test.txt' });
+    windows.set([mockWin]);
+
+    render(TextPreviewWindow, { window: mockWin });
+
+    await waitFor(() => {
+      expect(mockPreviewFile).toHaveBeenCalledWith('/root/test.txt');
+    });
+    expect(screen.getByLabelText('Edit')).toBeInTheDocument();
+  });
+
+  it('hides the edit button for s3 files (saving is local-only)', async () => {
+    const mockWin = createMockWin({
+      name: 'test.txt',
+      rootPath: '/__s3__/mybucket',
+      path: '/__s3__/mybucket',
+      previewPath: '/__s3__/mybucket/docs/test.txt'
+    });
+    windows.set([mockWin]);
+
+    render(TextPreviewWindow, { window: mockWin });
+
+    await waitFor(() => {
+      expect(mockPreviewFile).toHaveBeenCalledWith('/__s3__/mybucket/docs/test.txt');
+    });
+    expect(screen.queryByLabelText('Edit')).not.toBeInTheDocument();
   });
 });

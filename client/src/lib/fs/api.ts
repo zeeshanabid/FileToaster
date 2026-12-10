@@ -580,14 +580,16 @@ export async function cancelTask(id: string): Promise<void> {
   );
 }
 
-// previewFile requests a preview token for a single image path (POST
+// previewFile requests a preview token for a single file path (POST
 // /api/preview), returning the token. The caller then loads
-// /preview/{token}, which streams the image; the source path is only ever
+// /preview/{token}, which streams the file; the source path is only ever
 // sent in this POST body, never in the preview URL, so the streaming
-// request can be confined server-side to the bound file. The token is
-// reusable within its TTL (unlike download tokens which are consumed).
+// request can be confined server-side to the bound file. The path is sent
+// as a typed reference, so S3 objects preview through the same endpoint.
+// The token is reusable within its TTL (unlike download tokens which are
+// consumed).
 export async function previewFile(path: string): Promise<string> {
-  const res = await postJSON<DownloadResponse>('/api/preview', { path });
+  const res = await postJSON<DownloadResponse>('/api/preview', { path: toPathRef(path) });
   if (!res.token) {
     throw new ApiError('the server did not issue a preview token');
   }

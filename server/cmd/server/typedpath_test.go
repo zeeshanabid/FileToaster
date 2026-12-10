@@ -45,7 +45,7 @@ func TestRefResolverS3Virtual(t *testing.T) {
 	if err != nil {
 		t.Fatalf("internal: %v", err)
 	}
-	if got != "/s3/mybucket/dir/a.txt" {
+	if got != "/__s3__/mybucket/dir/a.txt" {
 		t.Errorf("internal = %q", got)
 	}
 }
@@ -61,11 +61,11 @@ func TestRefResolverUnknownRoot(t *testing.T) {
 }
 
 func TestTypeS3EntryAndInfo(t *testing.T) {
-	entry := typeS3Entry(fs.Entry{Path: "/s3/mybucket/dir/a.txt", Name: "a.txt"})
+	entry := typeS3Entry(fs.Entry{Path: "/__s3__/mybucket/dir/a.txt", Name: "a.txt"})
 	if entry.Path != "dir/a.txt" || entry.RootType != "s3" || entry.Root != "mybucket" {
 		t.Errorf("entry = %+v", entry)
 	}
-	info := typeS3FileInfo(fs.FileInfo{Path: "/s3/mybucket"})
+	info := typeS3FileInfo(fs.FileInfo{Path: "/__s3__/mybucket"})
 	if info.Path != "" || info.RootType != "s3" || info.Root != "mybucket" {
 		t.Errorf("info = %+v", info)
 	}

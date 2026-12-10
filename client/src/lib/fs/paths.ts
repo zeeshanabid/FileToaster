@@ -9,8 +9,9 @@
 // the only marker the client needs; the server-facing typed reference is built
 // from it in `refs.ts`.
 
-// S3_PREFIX marks a virtual path as belonging to an S3 root.
-export const S3_PREFIX = '/s3/';
+// S3_PREFIX marks a virtual path as belonging to an S3 root. Uses a double-underscore
+// prefix to avoid collision with local filesystem paths that might start with /s3/.
+export const S3_PREFIX = '/__s3__/';
 
 // isS3Path reports whether a client path denotes an object inside an S3 root.
 export function isS3Path(p: string): boolean {
@@ -94,17 +95,17 @@ export function joinS3Path(dir: string, name: string): string {
 }
 
 // dirname returns the parent directory of a path. For S3 virtual paths it never
-// climbs above the root: the parent of `/s3/{root}` is the root itself (there is
-// no "/s3" level to escape to), while a child returns its enclosing directory.
+// climbs above the root: the parent of `/__s3__/{root}` is the root itself (there is
+// no "/__s3__" level to escape to), while a child returns its enclosing directory.
 export function dirname(p: string): string {
   if (isS3Path(p)) {
     const trimmed = normalizePath(p);
     const i = trimmed.lastIndexOf('/');
     if (i <= 0) return trimmed;
     const parent = trimmed.slice(0, i);
-    // `/s3/{root}` has its last slash right after "/s3"; climbing further would
+    // `/__s3__/{root}` has its last slash right after "/__s3__"; climbing further would
     // escape the root, so clamp at the root itself.
-    if (parent === '/s3') return trimmed;
+    if (parent === '/__s3__') return trimmed;
     return parent;
   }
   const i = p.lastIndexOf('/');

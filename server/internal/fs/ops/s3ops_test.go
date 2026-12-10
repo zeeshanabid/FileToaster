@@ -214,7 +214,7 @@ func TestS3CopyLocalToS3File(t *testing.T) {
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 	lroots := localRootsFor(t, dir)
 
-	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "a.txt")}, "/s3/b/dest")
+	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "a.txt")}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestS3CopyS3ToLocalFile(t *testing.T) {
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 	lroots := localRootsFor(t, dir)
 
-	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{"/s3/b/src/a.txt"}, dir)
+	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{"/__s3__/b/src/a.txt"}, dir)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestS3CopyS3ToS3SameEndpointUsesCopy(t *testing.T) {
 	f.put("src/a.txt", []byte("data"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3CopyResolve(context.Background(), nil, roots, []string{"/s3/b/src/a.txt"}, "/s3/b/dest")
+	plan, err := S3CopyResolve(context.Background(), nil, roots, []string{"/__s3__/b/src/a.txt"}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestS3CopyS3ToS3CrossEndpointRelays(t *testing.T) {
 		config.S3CompatibleRoot{Name: "b", Bucket: "bucket", Endpoint: "https://b.example", AccessKey: "k", SecretKey: "s"},
 	)
 
-	plan, err := S3CopyResolve(context.Background(), nil, roots, []string{"/s3/a/src/a.txt"}, "/s3/b/dest")
+	plan, err := S3CopyResolve(context.Background(), nil, roots, []string{"/__s3__/a/src/a.txt"}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestS3CopyDirectoryLocalToS3(t *testing.T) {
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 	lroots := localRootsFor(t, dir)
 
-	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "pkg")}, "/s3/b/dest")
+	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "pkg")}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestS3CopyUniqueName(t *testing.T) {
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 	lroots := localRootsFor(t, dir)
 
-	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "a.txt")}, "/s3/b/dest")
+	plan, err := S3CopyResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "a.txt")}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -380,7 +380,7 @@ func TestS3MoveLocalToS3(t *testing.T) {
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 	lroots := localRootsFor(t, dir)
 
-	plan, err := S3MoveResolve(context.Background(), lroots, roots, []string{src}, "/s3/b/dest")
+	plan, err := S3MoveResolve(context.Background(), lroots, roots, []string{src}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -401,7 +401,7 @@ func TestS3MoveS3Directory(t *testing.T) {
 	f.put("src/pkg/sub/b.txt", []byte("b"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3MoveResolve(context.Background(), nil, roots, []string{"/s3/b/src/pkg"}, "/s3/b/dest")
+	plan, err := S3MoveResolve(context.Background(), nil, roots, []string{"/__s3__/b/src/pkg"}, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestS3MoveSelfRejected(t *testing.T) {
 	f.put("dir/a.txt", []byte("a"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	if _, err := S3MoveResolve(context.Background(), nil, roots, []string{"/s3/b/dir"}, "/s3/b/dir"); err == nil {
+	if _, err := S3MoveResolve(context.Background(), nil, roots, []string{"/__s3__/b/dir"}, "/__s3__/b/dir"); err == nil {
 		t.Fatal("Resolve = nil, want self-move rejection")
 	}
 }
@@ -432,7 +432,7 @@ func TestS3MoveOverlappingRejected(t *testing.T) {
 	f.put("pkg/sub/b.txt", []byte("b"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	_, err := S3MoveResolve(context.Background(), nil, roots, []string{"/s3/b/pkg", "/s3/b/pkg/sub"}, "/s3/b/dest")
+	_, err := S3MoveResolve(context.Background(), nil, roots, []string{"/__s3__/b/pkg", "/__s3__/b/pkg/sub"}, "/__s3__/b/dest")
 	if err == nil {
 		t.Fatal("Resolve = nil, want overlapping-sources rejection")
 	}
@@ -447,7 +447,7 @@ func TestS3DeleteFileAndDir(t *testing.T) {
 	f.put("keep.txt", []byte("k"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3DeleteResolve(context.Background(), nil, roots, []string{"/s3/b/dir", "/s3/b/keep.txt"})
+	plan, err := S3DeleteResolve(context.Background(), nil, roots, []string{"/__s3__/b/dir", "/__s3__/b/keep.txt"})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestS3DeleteFileAndDir(t *testing.T) {
 func TestS3DeleteRootRejected(t *testing.T) {
 	f := newS3Fake()
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
-	if _, err := S3DeleteResolve(context.Background(), nil, roots, []string{"/s3/b"}); err == nil {
+	if _, err := S3DeleteResolve(context.Background(), nil, roots, []string{"/__s3__/b"}); err == nil {
 		t.Fatal("Resolve = nil, want root-delete rejection")
 	}
 }
@@ -498,7 +498,7 @@ func TestS3UploadFinalize(t *testing.T) {
 	f := newS3Fake()
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3UploadResolve(context.Background(), roots, staging, "/s3/b/dest")
+	plan, err := S3UploadResolve(context.Background(), roots, staging, "/__s3__/b/dest")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -528,7 +528,7 @@ func TestS3CompressS3SourceToS3(t *testing.T) {
 	f.put("src/b.txt", []byte("world!!"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3CompressResolve(context.Background(), nil, roots, []string{"/s3/b/src/a.txt", "/s3/b/src/b.txt"}, formatZip, 6)
+	plan, err := S3CompressResolve(context.Background(), nil, roots, []string{"/__s3__/b/src/a.txt", "/__s3__/b/src/b.txt"}, formatZip, 6)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -563,7 +563,7 @@ func TestS3CompressMixedRejected(t *testing.T) {
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 	lroots := localRootsFor(t, dir)
 
-	_, err := S3CompressResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "a.txt"), "/s3/b/src/b.txt"}, formatZip, 6)
+	_, err := S3CompressResolve(context.Background(), lroots, roots, []string{filepath.Join(dir, "a.txt"), "/__s3__/b/src/b.txt"}, formatZip, 6)
 	if err == nil {
 		t.Fatal("Resolve = nil, want mixed-storage rejection")
 	}
@@ -591,7 +591,7 @@ func TestS3DecompressS3ArchiveToS3(t *testing.T) {
 	f.put("src/arch.zip", buf.Bytes())
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3DecompressResolve(context.Background(), nil, roots, []string{"/s3/b/src/arch.zip"}, "")
+	plan, err := S3DecompressResolve(context.Background(), nil, roots, []string{"/__s3__/b/src/arch.zip"}, "")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -620,7 +620,7 @@ func TestS3SearchMatches(t *testing.T) {
 	f.put("root/other.bin", []byte("o"))
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
 
-	plan, err := S3SearchResolve(context.Background(), roots, SearchRequest{RootPath: "/s3/b/root", Query: "rep"})
+	plan, err := S3SearchResolve(context.Background(), roots, SearchRequest{RootPath: "/__s3__/b/root", Query: "rep"})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -647,7 +647,7 @@ func TestS3SearchMatches(t *testing.T) {
 func TestS3SearchEmptyCriteriaRejected(t *testing.T) {
 	f := newS3Fake()
 	roots := s3RootsFor(t, map[string]*s3Fake{"b": f}, config.S3CompatibleRoot{Name: "b", Bucket: "bucket", AccessKey: "k", SecretKey: "s"})
-	if _, err := S3SearchResolve(context.Background(), roots, SearchRequest{RootPath: "/s3/b/root"}); err == nil {
+	if _, err := S3SearchResolve(context.Background(), roots, SearchRequest{RootPath: "/__s3__/b/root"}); err == nil {
 		t.Fatal("Resolve = nil, want empty-criteria rejection")
 	}
 }

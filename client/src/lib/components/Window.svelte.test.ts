@@ -18,6 +18,7 @@ import type { Mock, MockInstance } from 'vitest';
 import Window from './Window.svelte';
 import Taskbar from './Taskbar.svelte';
 import { openWindow, updateWindow, windows } from '$lib/store/windows';
+import { setPreviewConfig } from '$lib/store/preview';
 import { beginSearch, appendSearchResult, completeSearch, searchSessions } from '$lib/store/search';
 import { tree as fileTree } from '$lib/fs/tree';
 import { uploadManager } from '$lib/fs/upload';
@@ -38,23 +39,30 @@ import {
   taskPanelOpen
 } from '$lib/store/tasks';
 
-  vi.mock('$lib/fs/api', () => ({
-    fetchListing: vi.fn(),
-    downloadFile: vi.fn(),
-    mkdirDirectory: vi.fn(),
-    fetchInfo: vi.fn(),
-    submitMove: vi.fn(),
-    renameFile: vi.fn(),
-    createUpload: vi.fn(),
-    uploadChunk: vi.fn(),
-    getUploadStatus: vi.fn(),
-    cancelUpload: vi.fn(),
-    resumeUpload: vi.fn(),
-    chunkCountForFile: vi.fn(() => 1),
-    DEFAULT_CHUNK_SIZE: 4 << 20,
-    submitSearch: vi.fn(),
-    cancelTask: vi.fn()
-  }));
+  vi.mock('$lib/fs/api', async () => {
+    // Spread the real module so pure helpers (isImageFile, isTextFile,
+    // isVideoFile, isPreviewableFile, ...) keep their real behavior, then
+    // override the network-backed functions with mocks.
+    const actual = await vi.importActual<typeof import('$lib/fs/api')>('$lib/fs/api');
+    return {
+      ...actual,
+      fetchListing: vi.fn(),
+      downloadFile: vi.fn(),
+      mkdirDirectory: vi.fn(),
+      fetchInfo: vi.fn(),
+      submitMove: vi.fn(),
+      renameFile: vi.fn(),
+      createUpload: vi.fn(),
+      uploadChunk: vi.fn(),
+      getUploadStatus: vi.fn(),
+      cancelUpload: vi.fn(),
+      resumeUpload: vi.fn(),
+      chunkCountForFile: vi.fn(() => 1),
+      DEFAULT_CHUNK_SIZE: 4 << 20,
+      submitSearch: vi.fn(),
+      cancelTask: vi.fn()
+    };
+  });
 
   // The tasks store is mocked so copy/paste/delete/compress can be tested without a backend. The
 // `clipboard` store is created inside the factory (where the imported `writable`
@@ -130,6 +138,15 @@ const FS: Record<string, { path: string; name: string; type: 'file' | 'dir'; siz
   ],
   '/root/photos/2023': [
     { path: '/root/photos/2023/vacation.jpg', name: 'vacation.jpg', type: 'file', size: 20, created: '', modified: '' }
+  ],
+  '/__s3__/mybucket': [
+    { path: '/__s3__/mybucket/media', name: 'media', type: 'dir', size: 0, created: '', modified: '' },
+    { path: '/__s3__/mybucket/readme.txt', name: 'readme.txt', type: 'file', size: 12, created: '', modified: '' },
+    { path: '/__s3__/mybucket/backup.zip', name: 'backup.zip', type: 'file', size: 1024, created: '', modified: '' }
+  ],
+  '/__s3__/mybucket/media': [
+    { path: '/__s3__/mybucket/media/vacation.jpg', name: 'vacation.jpg', type: 'file', size: 2048, created: '', modified: '' },
+    { path: '/__s3__/mybucket/media/clip.mp4', name: 'clip.mp4', type: 'file', size: 4096, created: '', modified: '' }
   ]
 };
 
@@ -3659,5 +3676,145 @@ describe('Window search', () => {
     await tick();
     // A new window opened at the result's parent folder.
     expect(get(windows).some((w) => w.path === '/root/documents/work')).toBe(true);
+  });
+});
+
+// S3 preview parity: images, videos, and text files in an S3-rooted window
+// open previews on double-click, Enter, and the context-menu Open action, just
+// like local files. Archive inspection stays local-only (it needs the whole
+// archive), so the Open action is not offered for S3 archives.
+describe('Window — S3 preview', () => {
+  function openS3AndRender(): void {
+    openWindow({ name: 'MyBucket', path: '/__s3__/mybucket' });
+    const list = get(windows);
+    id = list[list.length - 1].id;
+    renderComp(Window, { window: list[list.length - 1] });
+  }
+  function press(key: string, opts: KeyboardEventInit = {}): void {
+    fireEvent.keyDown(document.body, { key, ...opts });
+  }
+  function rowFor(path: string): HTMLElement {
+    return screen.getByRole('table').querySelector(`[data-row-path="${path}"]`) as HTMLElement;
+  }
+  async function waitForRow(path: string): Promise<HTMLElement> {
+    await waitFor(() => expect(rowFor(path)).toBeInTheDocument());
+    return rowFor(path);
+  }
+  function previewWindows(): Array<{ type: string; previewPath?: string }> {
+    return get(windows).filter((w) => w.type === 'preview' || w.type === 'text-preview');
+  }
+
+  beforeEach(() => {
+    setPreviewConfig({
+      textExtensions: new Set(['txt', 'md']),
+      imageExtensions: new Set(['jpg', 'png']),
+      videoExtensions: new Set(['mp4', 'webm'])
+    });
+  });
+
+  afterEach(() => {
+    setPreviewConfig({
+      textExtensions: new Set<string>(),
+      imageExtensions: new Set<string>(),
+      videoExtensions: new Set<string>()
+    });
+  });
+
+  it('double-clicking a text file in an s3 window opens the text preview', async () => {
+    openS3AndRender();
+    const row = await waitForRow('/__s3__/mybucket/readme.txt');
+    fireEvent.dblClick(row);
+    await waitFor(() => {
+      const previews = previewWindows();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].type).toBe('text-preview');
+      expect(previews[0].previewPath).toBe('/__s3__/mybucket/readme.txt');
+    });
+  });
+
+  it('double-clicking an image in an s3 window opens the media preview', async () => {
+    openS3AndRender();
+    const media = await waitForRow('/__s3__/mybucket/media');
+    fireEvent.dblClick(media);
+    const image = await waitForRow('/__s3__/mybucket/media/vacation.jpg');
+    fireEvent.dblClick(image);
+    await waitFor(() => {
+      const previews = previewWindows();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].type).toBe('preview');
+      expect(previews[0].previewPath).toBe('/__s3__/mybucket/media/vacation.jpg');
+    });
+  });
+
+  it('double-clicking a video in an s3 window opens the media preview', async () => {
+    openS3AndRender();
+    const media = await waitForRow('/__s3__/mybucket/media');
+    fireEvent.dblClick(media);
+    const video = await waitForRow('/__s3__/mybucket/media/clip.mp4');
+    fireEvent.dblClick(video);
+    await waitFor(() => {
+      const previews = previewWindows();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].type).toBe('preview');
+      expect(previews[0].previewPath).toBe('/__s3__/mybucket/media/clip.mp4');
+    });
+  });
+
+  it('Enter on a selected s3 text file opens the text preview', async () => {
+    openS3AndRender();
+    const row = await waitForRow('/__s3__/mybucket/readme.txt');
+    fireEvent.click(row);
+    await tick();
+    press('Enter');
+    await waitFor(() => {
+      const previews = previewWindows();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].type).toBe('text-preview');
+      expect(previews[0].previewPath).toBe('/__s3__/mybucket/readme.txt');
+    });
+  });
+
+  it('context-menu Open on an s3 image opens the media preview', async () => {
+    openS3AndRender();
+    const media = await waitForRow('/__s3__/mybucket/media');
+    fireEvent.dblClick(media);
+    const image = await waitForRow('/__s3__/mybucket/media/vacation.jpg');
+    fireEvent.contextMenu(image);
+    await tick();
+    const openItem = screen.getByTestId('context-menu-open-image') as HTMLButtonElement;
+    expect(openItem).not.toBeDisabled();
+    fireEvent.click(openItem);
+    await waitFor(() => {
+      const previews = previewWindows();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].type).toBe('preview');
+      expect(previews[0].previewPath).toBe('/__s3__/mybucket/media/vacation.jpg');
+    });
+  });
+
+  it('context-menu Open on an s3 text file opens the text preview', async () => {
+    openS3AndRender();
+    const row = await waitForRow('/__s3__/mybucket/readme.txt');
+    fireEvent.contextMenu(row);
+    await tick();
+    const openItem = screen.getByTestId('context-menu-open-text') as HTMLButtonElement;
+    expect(openItem).not.toBeDisabled();
+    fireEvent.click(openItem);
+    await waitFor(() => {
+      const previews = previewWindows();
+      expect(previews).toHaveLength(1);
+      expect(previews[0].type).toBe('text-preview');
+      expect(previews[0].previewPath).toBe('/__s3__/mybucket/readme.txt');
+    });
+  });
+
+  it('does not offer archive Open for an s3 archive (inspection is local-only)', async () => {
+    openS3AndRender();
+    const zip = await waitForRow('/__s3__/mybucket/backup.zip');
+    fireEvent.contextMenu(zip);
+    await tick();
+    expect(screen.queryByTestId('context-menu-open-archive')).toBeNull();
+    // Extraction still works on S3 archives.
+    expect(screen.getByTestId('context-menu-decompress')).toBeInTheDocument();
   });
 });

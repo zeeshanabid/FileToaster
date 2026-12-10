@@ -6,7 +6,7 @@
 //
 // Each root carries a `type` ('local' | 's3') so the UI can render a distinguishing
 // marker and gate operations the storage type does not support. S3 roots use the
-// virtual path form `/s3/{name}` as their `path`/`id`; operations on them are
+// virtual path form `/__s3__/{name}` as their `path`/`id`; operations on them are
 // routed by the API layer (see `fs/refs.ts`).
 export type RootType = 'local' | 's3';
 
@@ -29,9 +29,9 @@ interface ServerS3Root {
   bucket: string;
 }
 
-// s3RootPath builds the virtual path for an S3 root: `/s3/{name}`.
+// s3RootPath builds the virtual path for an S3 root: `/__s3__/{name}`.
 export function s3RootPath(name: string): string {
-  return `/s3/${name}`;
+  return `/__s3__/${name}`;
 }
 
 export const ROOTS: Root[] = [
@@ -40,7 +40,7 @@ export const ROOTS: Root[] = [
   { id: 'downloads', name: 'Downloads', path: '/data/downloads', type: 'local' },
   { id: 'share', name: 'Shared', path: '/data/share', type: 'local' },
   { id: 'media', name: 'Media', path: '/data/media', type: 'local' },
-  { id: '/s3/demo-bucket', name: 'Demo Bucket', path: '/s3/demo-bucket', type: 's3', bucket: 'demo-bucket' }
+  { id: '/__s3__/demo-bucket', name: 'Demo Bucket', path: '/__s3__/demo-bucket', type: 's3', bucket: 'demo-bucket' }
 ];
 
 let cachedRoots: Root[] | null = null;
