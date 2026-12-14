@@ -784,8 +784,10 @@ type serverConfigResponse struct {
 
 // ServeConfig returns the upload sizing the client should use: the fixed per-file
 // chunk size (falling back to the built-in default when unset) and the maximum
-// number of chunks to upload at once, across every file and session. It is
-// intentionally public so the SPA can read it before any session cookie exists.
+// number of chunks to upload at once, across every file and session. The route
+// is wrapped in auth.Middleware at the server level: the SPA loads it only after
+// a successful login, so the application's configuration data is never disclosed
+// to an unauthenticated client.
 func (s *Server) ServeConfig(w http.ResponseWriter, r *http.Request) {
 	chunkSize := s.up.chunkSize
 	if chunkSize <= 0 {

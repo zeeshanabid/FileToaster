@@ -25,13 +25,30 @@ import (
 	"filetoaster/internal/upload"
 )
 
-// startServer serves the embedded frontend on cfg.Addr and blocks until the
-// process receives SIGINT or SIGTERM, then shuts down gracefully.
+// router bundles the production HTTP mux with the task engine and the background
+// sweep handles started alongside it. startServer owns the listener and the
+// shutdown sequence; tests build the exact production routing through
+// buildRouter without binding a port.
+type router struct {
+	mux             *http.ServeMux
+	taskService     *service.Service
+	uploadCleanup   uploadCleanup
+	downloadCleanup downloadCleanup
+	previewCleanup  previewCleanup
+}
+
+// buildRouter wires every route of the application onto a fresh mux, reclaims
+// stale upload staging left by a previous run, and starts the background
+// upload/download/preview sweeps; the returned handles stop them at shutdown.
 //
 // Routing:
-//   - POST /api/auth/login, POST /api/auth/logout, POST /api/auth/change-password:
-//     public auth endpoints reachable without a cookie.
-//   - GET  /api/auth/status : requires a valid session cookie (self-guarded).
+//   - POST /api/auth/login, POST /api/auth/logout: public auth endpoints
+//     reachable without a cookie, so a client can obtain (and clear) a session.
+//   - GET  /api/auth/status : self-guarded session-hydration endpoint (the
+//     handler itself answers 401 without a valid cookie).
+//   - POST /api/auth/change-password: requires a valid session cookie (wrapped in
+//     auth.Middleware). An unauthenticated caller must never be able to rotate
+//     the admin password.
 //   - POST /api/fs/roots, POST /api/fs : authenticated directory-listing
 //     endpoints (wrapped in auth.Middleware); the listing path is read from the
 //     JSON request body.
@@ -52,14 +69,22 @@ import (
 //     `format` (zip, targz, tar) and writes a single archive in place; decompress
 //     reads `paths` and an `into` (extract here or into a sibling folder) and
 //     extracts a single zip/tar/tar.gz archive read-only.
+//   - GET  /api/config : authenticated upload sizing and preview-extension
+//     config (wrapped in auth.Middleware). The SPA loads it only after a
+//     successful login, so application data never reaches an unauthenticated
+//     client.
 //   - everything else : the embedded SvelteKit SPA, served publicly so the login
-//     screen can load before any cookie exists. auth.Middleware is available to
-//     protect future data endpoints; the SPA shell itself must stay public.
-func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) error {
+//     screen can load before any cookie exists. The SPA shell itself must stay
+//     public.
+func buildRouter(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) *router {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", guard.ServeLogin)
 	mux.HandleFunc("POST /api/auth/logout", guard.ServeLogout)
-	mux.HandleFunc("POST /api/auth/change-password", guard.ServeChangePassword)
+	// Password changes require an authenticated session: the handler still
+	// verifies the current password, but the route itself must not be reachable
+	// by an unauthenticated caller (otherwise a known current password alone is
+	// enough to take over the admin account).
+	mux.Handle("POST /api/auth/change-password", guard.Middleware(http.HandlerFunc(guard.ServeChangePassword)))
 	mux.HandleFunc("GET /api/auth/status", guard.ServeStatus)
 
 	// Health check endpoint (public, no auth) for Docker/load balancers.
@@ -185,8 +210,10 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	mux.Handle("DELETE /api/uploads/{id}", guard.Middleware(http.HandlerFunc(taskSrv.ServeUploadCancel)))
 	mux.Handle("POST /api/uploads/{id}/resume", guard.Middleware(http.HandlerFunc(taskSrv.ServeUploadResume)))
 	// Upload sizing the client should use (chunk size + max concurrent chunks).
-	// Public so the SPA reads it before any session cookie exists.
-	mux.HandleFunc("GET /api/config", taskSrv.ServeConfig)
+	// Auth-gated: the SPA reads it only after a successful login, so the
+	// application's configuration data is never disclosed to an unauthenticated
+	// client.
+	mux.Handle("GET /api/config", guard.Middleware(http.HandlerFunc(taskSrv.ServeConfig)))
 	// Theme config update endpoint.
 	mux.Handle("POST /api/config/theme", guard.Middleware(http.HandlerFunc(taskSrv.ServeUpdateTheme)))
 	mux.Handle("GET /api/tasks", guard.Middleware(http.HandlerFunc(taskSrv.ServeTasksList)))
@@ -225,9 +252,26 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	// goroutine (never a tracked task) and is stopped on shutdown below.
 	cleanup := startUploadCleanup(cfg.TMPDir, cfg.UploadStaleAfterDuration(), cfg.UploadSweepIntervalDuration(), sessions.Delete, logger)
 
+	return &router{
+		mux:             mux,
+		taskService:     taskService,
+		uploadCleanup:   cleanup,
+		downloadCleanup: downloadCleanup,
+		previewCleanup:  previewCleanup,
+	}
+}
+
+// startServer serves the embedded frontend on cfg.Addr and blocks until the
+// process receives SIGINT or SIGTERM, then shuts down gracefully. See
+// buildRouter for the routing table; every data route is wrapped in
+// auth.Middleware, while the login/logout endpoints, the health check, and the
+// SPA shell stay public.
+func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) error {
+	rt := buildRouter(cfg, guard, logger)
+
 	srv := &http.Server{
 		Addr:    cfg.Addr,
-		Handler: mux,
+		Handler: rt.mux,
 	}
 
 	go func() {
@@ -249,17 +293,17 @@ func startServer(cfg *config.Config, guard *auth.Guard, logger *slog.Logger) err
 	// configured shutdown timeout before cancelling them and returning.
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Duration(cfg.ShutdownTimeout)*time.Second)
 	defer shutdownCancel()
-	taskService.Shutdown(shutdownCtx)
+	rt.taskService.Shutdown(shutdownCtx)
 	// Stop the upload age sweep and wait for its scan to finish (never abrupt),
 	// then stop the HTTP server once the task pool has drained.
-	cleanup.cancel()
-	<-cleanup.done
+	rt.uploadCleanup.cancel()
+	<-rt.uploadCleanup.done
 	// Stop the download token sweep and wait for its final scan to finish.
-	downloadCleanup.cancel()
-	<-downloadCleanup.done
+	rt.downloadCleanup.cancel()
+	<-rt.downloadCleanup.done
 	// Stop the preview token sweep and wait for its final scan to finish.
-	previewCleanup.cancel()
-	<-previewCleanup.done
+	rt.previewCleanup.cancel()
+	<-rt.previewCleanup.done
 	// Stop the HTTP server once the task pool has drained (or been force-cancelled).
 	httpCtx, httpCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer httpCancel()

@@ -13,15 +13,18 @@
   import { windows } from '$lib/store/windows';
   import { auth, login, checkSession } from '$lib/store/auth';
   import { uploadManager } from '$lib/fs/upload';
-  import { fetchUploadConfig, getPreviewConfig } from '$lib/fs/api';
-  import { setPreviewConfig } from '$lib/store/preview';
+  import { loadServerConfig } from '$lib/store/serverconfig';
   import { cancelAllRunningSearches } from '$lib/store/search';
   import { showTaskToast } from '$lib/store/notifications';
-  import { initializeTheme } from '$lib/store/theme';
 
   type LoginDetail = { username: string; password: string };
   async function handleLogin(event: CustomEvent<LoginDetail>) {
-    await login(event.detail.username, event.detail.password);
+    const ok = await login(event.detail.username, event.detail.password);
+    if (ok) {
+      // Login succeeded and the session cookie is set: load the auth-gated
+      // server config (GET /api/config) now, never before.
+      void loadServerConfig();
+    }
   }
 
   function handleFlash(event: CustomEvent<string | null>) {
@@ -49,37 +52,22 @@
 
   onMount(() => {
     if (browser) {
-      void checkSession();
+      // Hydrate the session from the server. The upload/preview/theme config
+      // (GET /api/config) is auth-gated, so it is only loaded once a session
+      // exists: right away when the existing cookie is still valid, otherwise
+      // after a successful login (see handleLogin). Loading it before login
+      // would both fail with 401 and, by design, must not be possible.
+      void checkSession().then((authenticated) => {
+        if (authenticated) {
+          void loadServerConfig();
+        }
+      });
       // Surface any upload sessions remembered from before a refresh in the
       // taskbar (paused), so they can be resumed from where they left off.
       uploadManager.loadPersisted().then(() => {
         // loadPersisted now awaits blob hydration so sessions are fully
         // initialized when this callback runs.
       });
-      // Read the server's upload sizing once and configure the shared
-      // UploadManager so file slicing and the global concurrency limit match
-      // the server (and stay within the limits that avoid upload failures).
-      fetchUploadConfig()
-        .then(({ uploadChunkSize, maxConcurrentChunkUploads, previewTextExtensions, previewImageExtensions, previewVideoExtensions, theme }) => {
-          uploadManager.configure({
-            chunkSize: uploadChunkSize,
-            maxConcurrent: maxConcurrentChunkUploads
-          });
-          // Initialize theme from server config
-          initializeTheme(theme);
-          // Set preview config for file type checking across components
-          setPreviewConfig(getPreviewConfig({
-            uploadChunkSize,
-            maxConcurrentChunkUploads,
-            previewTextExtensions,
-            previewImageExtensions,
-            previewVideoExtensions,
-            theme,
-          }));
-        })
-        .catch(() => {
-          // A missing/unreachable config falls back to the manager defaults.
-        });
 
       // Listen for flash messages (e.g., file save errors) and show toast notifications
       window.addEventListener('filetoaster:flash', handleFlash as EventListener);
